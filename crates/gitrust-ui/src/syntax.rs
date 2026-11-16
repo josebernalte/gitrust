@@ -98,9 +98,9 @@ impl Tongue {
 
         match tail.to_ascii_lowercase().as_str() {
             "rs" => Tongue::Rusty,
-            "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "json" | "java" | "kt" | "kts"
-            | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "go" | "swift" | "scala" | "php"
-            | "css" | "scss" | "less" | "dart" | "proto" | "sql" => Tongue::Curly,
+            "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "json" | "java" | "kt" | "kts" | "c"
+            | "h" | "cc" | "cpp" | "hpp" | "cs" | "go" | "swift" | "scala" | "php" | "css"
+            | "scss" | "less" | "dart" | "proto" | "sql" => Tongue::Curly,
             "py" | "sh" | "bash" | "zsh" | "rb" | "toml" | "yaml" | "yml" | "ini" | "cfg"
             | "conf" | "nix" | "pl" | "r" => Tongue::Hash,
             "md" | "markdown" => Tongue::Markup,
@@ -194,7 +194,9 @@ fn cut(line: &str, tongue: Tongue, carry: &mut Carry) -> Vec<Piece> {
             continue;
         }
 
-        if here == '"' || (here == '`' && tongue != Tongue::Hash) || single(here, tongue, &chars, at)
+        if here == '"'
+            || (here == '`' && tongue != Tongue::Hash)
+            || single(here, tongue, &chars, at)
         {
             if here == '`' {
                 out.push(&chars[at..at + 1], Kind::Quoted);
@@ -269,8 +271,19 @@ fn word_kind(word: &str, chars: &[char], after: usize) -> Kind {
 fn declaration(word: &str) -> bool {
     matches!(
         word,
-        "const" | "let" | "var" | "function" | "class" | "interface" | "struct" | "enum"
-            | "type" | "trait" | "fn" | "def" | "func"
+        "const"
+            | "let"
+            | "var"
+            | "function"
+            | "class"
+            | "interface"
+            | "struct"
+            | "enum"
+            | "type"
+            | "trait"
+            | "fn"
+            | "def"
+            | "func"
     )
 }
 
@@ -311,7 +324,13 @@ fn quoted(chars: &[char], from: usize, quote: char, out: &mut Pieces) -> usize {
 }
 
 /// The same, for the one quote that may carry on to the next line.
-fn quoted_on(chars: &[char], from: usize, quote: char, out: &mut Pieces, carry: &mut Carry) -> usize {
+fn quoted_on(
+    chars: &[char],
+    from: usize,
+    quote: char,
+    out: &mut Pieces,
+    carry: &mut Carry,
+) -> usize {
     let mut at = from;
     while at < chars.len() {
         if chars[at] == '\\' {
@@ -396,7 +415,10 @@ fn markup(line: &str, carry: &mut Carry) -> Vec<Piece> {
 }
 
 fn piece(text: &str, kind: Kind) -> Piece {
-    Piece { text: text.to_string(), kind }
+    Piece {
+        text: text.to_string(),
+        kind,
+    }
 }
 
 /// Pieces being gathered, with runs of the same kind joined as they arrive.
@@ -427,20 +449,111 @@ impl Pieces {
 fn keyword(word: &str) -> bool {
     matches!(
         word,
-        "abstract" | "and" | "as" | "assert" | "async" | "await" | "bool" | "break" | "case"
-            | "catch" | "char" | "class" | "const" | "constructor" | "continue" | "crate"
-            | "declare" | "def" | "default" | "defer" | "del" | "delete" | "do" | "double"
-            | "dyn" | "elif" | "else" | "enum" | "except" | "export" | "extends" | "extern"
-            | "final" | "finally" | "float" | "fn" | "for" | "from" | "func" | "function"
-            | "go" | "goto" | "if" | "impl" | "implements" | "import" | "in" | "instanceof"
-            | "int" | "interface" | "is" | "lambda" | "let" | "long" | "loop" | "match"
-            | "mod" | "module" | "move" | "mut" | "namespace" | "new" | "nil" | "not"
-            | "or" | "package" | "pass" | "private" | "protected" | "pub" | "public"
-            | "raise" | "readonly" | "ref" | "return" | "select" | "static" | "struct"
-            | "super" | "switch" | "sync" | "this" | "throw" | "throws" | "trait" | "try"
-            | "type" | "typeof" | "union" | "unsafe" | "use" | "var" | "void" | "where"
-            | "while" | "with" | "yield" | "self" | "true" | "false" | "null" | "undefined"
-            | "None" | "True" | "False"
+        "abstract"
+            | "and"
+            | "as"
+            | "assert"
+            | "async"
+            | "await"
+            | "bool"
+            | "break"
+            | "case"
+            | "catch"
+            | "char"
+            | "class"
+            | "const"
+            | "constructor"
+            | "continue"
+            | "crate"
+            | "declare"
+            | "def"
+            | "default"
+            | "defer"
+            | "del"
+            | "delete"
+            | "do"
+            | "double"
+            | "dyn"
+            | "elif"
+            | "else"
+            | "enum"
+            | "except"
+            | "export"
+            | "extends"
+            | "extern"
+            | "final"
+            | "finally"
+            | "float"
+            | "fn"
+            | "for"
+            | "from"
+            | "func"
+            | "function"
+            | "go"
+            | "goto"
+            | "if"
+            | "impl"
+            | "implements"
+            | "import"
+            | "in"
+            | "instanceof"
+            | "int"
+            | "interface"
+            | "is"
+            | "lambda"
+            | "let"
+            | "long"
+            | "loop"
+            | "match"
+            | "mod"
+            | "module"
+            | "move"
+            | "mut"
+            | "namespace"
+            | "new"
+            | "nil"
+            | "not"
+            | "or"
+            | "package"
+            | "pass"
+            | "private"
+            | "protected"
+            | "pub"
+            | "public"
+            | "raise"
+            | "readonly"
+            | "ref"
+            | "return"
+            | "select"
+            | "static"
+            | "struct"
+            | "super"
+            | "switch"
+            | "sync"
+            | "this"
+            | "throw"
+            | "throws"
+            | "trait"
+            | "try"
+            | "type"
+            | "typeof"
+            | "union"
+            | "unsafe"
+            | "use"
+            | "var"
+            | "void"
+            | "where"
+            | "while"
+            | "with"
+            | "yield"
+            | "self"
+            | "true"
+            | "false"
+            | "null"
+            | "undefined"
+            | "None"
+            | "True"
+            | "False"
     )
 }
 
@@ -462,10 +575,14 @@ mod tests {
     #[test]
     fn a_keyword_a_type_and_a_call_are_told_apart() {
         let line = only("let thing = Repo::open(path);", "a.rs");
-        assert!(line.iter().any(|(t, k)| t == "let" && *k == Kind::Declaration));
+        assert!(line
+            .iter()
+            .any(|(t, k)| t == "let" && *k == Kind::Declaration));
         assert!(line.iter().any(|(t, k)| t == "Repo" && *k == Kind::Type));
         assert!(line.iter().any(|(t, k)| t == "open" && *k == Kind::Call));
-        assert!(line.iter().any(|(t, k)| t.contains("thing") && *k == Kind::Plain));
+        assert!(line
+            .iter()
+            .any(|(t, k)| t.contains("thing") && *k == Kind::Plain));
     }
 
     #[test]
@@ -478,16 +595,29 @@ mod tests {
             .collect();
         assert_eq!(comment, "// let y = 2;");
         // And the keyword inside it is not one any more.
-        assert_eq!(line.iter().filter(|(t, k)| t == "let" && *k == Kind::Declaration).count(), 1);
+        assert_eq!(
+            line.iter()
+                .filter(|(t, k)| t == "let" && *k == Kind::Declaration)
+                .count(),
+            1
+        );
     }
 
     #[test]
     fn a_comment_that_opens_on_one_line_closes_on_another() {
         let lines = kinds("a /* one\ntwo\nthree */ b", "a.ts");
         assert_eq!(lines.len(), 3);
-        assert!(lines[1].iter().all(|(_, k)| *k == Kind::Comment), "{:?}", lines[1]);
-        assert!(lines[2].iter().any(|(t, k)| t.contains("three") && *k == Kind::Comment));
-        assert!(lines[2].iter().any(|(t, k)| t.trim() == "b" && *k == Kind::Plain));
+        assert!(
+            lines[1].iter().all(|(_, k)| *k == Kind::Comment),
+            "{:?}",
+            lines[1]
+        );
+        assert!(lines[2]
+            .iter()
+            .any(|(t, k)| t.contains("three") && *k == Kind::Comment));
+        assert!(lines[2]
+            .iter()
+            .any(|(t, k)| t.trim() == "b" && *k == Kind::Plain));
     }
 
     /// The one that made Rust its own tongue: `'a` is a lifetime and `'a'` is
@@ -497,26 +627,36 @@ mod tests {
     fn a_lifetime_is_not_a_string_and_a_char_is() {
         let line = only("fn f<'a>(s: &'a str) -> char { 'x' }", "a.rs");
         assert!(
-            !line.iter().any(|(t, k)| t.contains("'a") && *k == Kind::Quoted),
+            !line
+                .iter()
+                .any(|(t, k)| t.contains("'a") && *k == Kind::Quoted),
             "{line:?}"
         );
-        assert!(line.iter().any(|(t, k)| t == "'x'" && *k == Kind::Quoted), "{line:?}");
+        assert!(
+            line.iter().any(|(t, k)| t == "'x'" && *k == Kind::Quoted),
+            "{line:?}"
+        );
     }
 
     #[test]
     fn a_single_quoted_string_is_a_string_everywhere_else() {
         let line = only("import { auth } from '@/server/auth'", "a.ts");
         assert!(
-            line.iter().any(|(t, k)| t == "'@/server/auth'" && *k == Kind::Quoted),
+            line.iter()
+                .any(|(t, k)| t == "'@/server/auth'" && *k == Kind::Quoted),
             "{line:?}"
         );
-        assert!(line.iter().any(|(t, k)| t == "import" && *k == Kind::Keyword));
+        assert!(line
+            .iter()
+            .any(|(t, k)| t == "import" && *k == Kind::Keyword));
     }
 
     #[test]
     fn a_hash_is_a_comment_where_a_hash_is_a_comment_and_not_where_it_is_not() {
         let python = only("x = 1  # and here is why", "a.py");
-        assert!(python.iter().any(|(t, k)| t.starts_with('#') && *k == Kind::Comment));
+        assert!(python
+            .iter()
+            .any(|(t, k)| t.starts_with('#') && *k == Kind::Comment));
 
         // In Rust a hash is an attribute, not a comment.
         let rust = only("#[derive(Debug)]", "a.rs");
@@ -532,11 +672,16 @@ mod tests {
 
     #[test]
     fn a_heading_and_a_fenced_block_are_told_apart_in_markdown() {
-        let lines = kinds("# Title\n\n```\nlet x = 1;\n```\nand `code` here", "README.md");
+        let lines = kinds(
+            "# Title\n\n```\nlet x = 1;\n```\nand `code` here",
+            "README.md",
+        );
         assert_eq!(lines[0][0].1, Kind::Keyword);
         assert_eq!(lines[2][0].1, Kind::Quoted, "the fence");
         assert_eq!(lines[3][0].1, Kind::Plain, "inside it, left alone");
-        assert!(lines[5].iter().any(|(t, k)| t == "`code`" && *k == Kind::Quoted));
+        assert!(lines[5]
+            .iter()
+            .any(|(t, k)| t == "`code`" && *k == Kind::Quoted));
     }
 
     /// Colour may be wrong; the text may not. Anything dropped on the way
@@ -546,7 +691,10 @@ mod tests {
     fn every_line_comes_back_exactly_as_it_went_in() {
         let samples = [
             ("let x = /* a */ 1; // done\nnext 'a' and 'x'", "a.rs"),
-            ("import { a } from 'b'\nconst t = `one ${two}\nthree`\n", "a.ts"),
+            (
+                "import { a } from 'b'\nconst t = `one ${two}\nthree`\n",
+                "a.ts",
+            ),
             ("x = 1  # why\ny = 'two'", "a.py"),
             ("# Title\n\n```\ncode\n```\nand `this`", "README.md"),
             ("anything at all", "notes.whatever"),
@@ -583,7 +731,11 @@ mod tests {
     #[test]
     fn a_fragment_does_not_know_about_a_comment_that_opened_above_it() {
         let inside = read_lines(&["still inside the comment", "*/ let x = 1;"], "a.rs");
-        assert_ne!(inside[0][0].kind, Kind::Comment, "it cannot know: {inside:?}");
+        assert_ne!(
+            inside[0][0].kind,
+            Kind::Comment,
+            "it cannot know: {inside:?}"
+        );
         assert!(inside[1]
             .iter()
             .any(|p| p.text == "let" && p.kind == Kind::Declaration));
@@ -599,7 +751,11 @@ mod tests {
     #[test]
     fn a_number_is_a_number_and_a_word_starting_with_one_is_not_split() {
         let line = only("let n = 1_000.5;", "a.rs");
-        assert!(line.iter().any(|(t, k)| t == "1_000.5" && *k == Kind::Number), "{line:?}");
+        assert!(
+            line.iter()
+                .any(|(t, k)| t == "1_000.5" && *k == Kind::Number),
+            "{line:?}"
+        );
     }
 }
 
@@ -620,6 +776,46 @@ pub fn laid(pieces: &[Piece], font: eframe::egui::FontId) -> eframe::egui::text:
                 ..Default::default()
             },
         );
+    }
+    job
+}
+
+/// Lays an editable whole file while preserving the syntax colours.
+///
+/// `TextEdit` asks for this whenever its contents or width change, so the
+/// colouring stays in step with what is being typed instead of being a
+/// read-only overlay one frame behind the editor.
+pub fn editor_layout(
+    text: &str,
+    path: &str,
+    wrap_width: f32,
+    font: eframe::egui::FontId,
+) -> eframe::egui::text::LayoutJob {
+    let mut job = eframe::egui::text::LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    for (index, pieces) in read(text, path).iter().enumerate() {
+        for piece in pieces {
+            job.append(
+                &piece.text,
+                0.0,
+                eframe::egui::TextFormat {
+                    font_id: font.clone(),
+                    color: piece.kind.color(),
+                    ..Default::default()
+                },
+            );
+        }
+        if index + 1 < text.lines().count() || text.ends_with('\n') {
+            job.append(
+                "\n",
+                0.0,
+                eframe::egui::TextFormat {
+                    font_id: font.clone(),
+                    color: theme::text(),
+                    ..Default::default()
+                },
+            );
+        }
     }
     job
 }

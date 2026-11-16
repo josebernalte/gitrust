@@ -455,6 +455,7 @@ fn section(
             if ui
                 .selectable_label(is_selected, theme::path_text(&file.path, 11.5, is_selected))
                 .on_hover_text(&file.path)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
                 *action = Some(Action::Select {

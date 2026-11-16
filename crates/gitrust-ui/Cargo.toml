@@ -26,3 +26,6 @@ rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] 
 # reader of what a shell writes, and the grid that writing describes. The
 # README says why this one is somebody else's.
 alacritty_terminal = "0.26"
+postgres = "0.19"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+memmap2 = "0.9"

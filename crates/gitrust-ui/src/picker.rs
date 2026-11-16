@@ -308,6 +308,7 @@ fn buttons(
             };
             if ui
                 .selectable_label(on, RichText::new(label).font(theme::body(12.5)))
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
                 // Pressing the one already open puts it away, which is what
@@ -353,7 +354,12 @@ fn buttons(
 
         // Only where a path is being asked for. There is no folder on disk
         // to point at when what is wanted is an address to clone from.
-        if asking != Asking::Clone && ui.button("Browse\u{2026}").clicked() {
+        if asking != Asking::Clone
+            && ui
+                .button("Browse\u{2026}")
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+        {
             act = Some(Act::Browse { beside: false });
         }
 
@@ -772,7 +778,8 @@ fn row(
             .on_hover_text(match known.starred {
                 true => "Stop keeping it at the top",
                 false => "Keep it at the top",
-            });
+            })
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         if star.clicked() {
             act = Some(Act::Star {
                 path: known.path.clone(),
@@ -788,7 +795,8 @@ fn row(
                     true => theme::text(),
                     false => theme::faint(),
                 }),
-        );
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
 
         ui.label(
             RichText::new(known.parent())
@@ -824,6 +832,7 @@ fn row(
                     .min_size(egui::vec2(18.0, 18.0)),
                 )
                 .on_hover_text("Forget it. The folder is not touched")
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
                 act = Some(Act::Forget(known.path.clone()));

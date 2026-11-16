@@ -314,6 +314,7 @@ fn row(ui: &mut egui::Ui, commit: &Commit, here: bool) -> bool {
 
     response
         .on_hover_text("look at the file as it stood here")
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
 }
 

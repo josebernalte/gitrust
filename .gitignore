@@ -11,3 +11,5 @@
 
 # Built from tools/poke.c by the line at the top of it.
 /tools/poke
+
+.cargo/config.toml

@@ -326,6 +326,7 @@ fn checkouts(
                     )
                 })
                 .inner;
+            response.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
 
             // What is open there, and what is wrong with it, said on hover
             // rather than in a second column: the sidebar is 222 pixels wide
@@ -529,7 +530,9 @@ fn leaf(
     if draggable {
         hint.push_str("\nDrag it onto a branch to merge, rebase or move it up");
     }
-    let response = response.on_hover_text(hint);
+    let response = response
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
 
     let remote = entry.kind == RefKind::RemoteBranch;
     // Which remote branch this local one would follow, by the only

@@ -18,8 +18,10 @@ mod board_view;
 mod changes_view;
 mod chooser;
 mod conflict_view;
+mod db_view;
 mod detail_view;
 mod diff_view;
+mod explorer_view;
 mod file_view;
 mod graph_view;
 mod picker;
@@ -79,6 +81,15 @@ const JOIN_MENU: f32 = 300.0;
 /// that looks complete.
 const FILE_HISTORY: usize = 4_000;
 
+/// Above this size a normal text editor has to lay out far too much text per
+/// frame. These files use the virtualised reader below instead.
+const LARGE_FILE: usize = 200_000;
+/// Never ask egui to shape an unbounded log line while scrolling. Long lines
+/// are rendered as a preview; the large-file engine will later expose a
+/// horizontal byte window for editing their remainder.
+const LARGE_LINE_PREVIEW: usize = 4 * 1024;
+const LARGE_INDEX_STRIDE: usize = 32;
+
 /// The window's icon, carried inside the binary so that the program run
 /// straight out of `target/release` looks like itself and not like a
 /// nameless window. 256 is the largest any title bar or switcher asks for.
@@ -109,21 +120,36 @@ fn appearance_control(ui: &mut egui::Ui, settings: &mut Settings) -> bool {
                 .inner_margin(egui::Margin::symmetric(2, 2))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    if appearance_icon(ui, Appearance::Light, settings.appearance == Appearance::Light)
-                        .on_hover_text("Sol — tema claro")
-                        .clicked()
+                    if appearance_icon(
+                        ui,
+                        Appearance::Light,
+                        settings.appearance == Appearance::Light,
+                    )
+                    .on_hover_text("Sol — tema claro")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
                     {
                         settings.appearance = Appearance::Light;
                     }
-                    if appearance_icon(ui, Appearance::Dark, settings.appearance == Appearance::Dark)
-                        .on_hover_text("Luna — tema oscuro")
-                        .clicked()
+                    if appearance_icon(
+                        ui,
+                        Appearance::Dark,
+                        settings.appearance == Appearance::Dark,
+                    )
+                    .on_hover_text("Luna — tema oscuro")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
                     {
                         settings.appearance = Appearance::Dark;
                     }
-                    if appearance_icon(ui, Appearance::Auto, settings.appearance == Appearance::Auto)
-                        .on_hover_text("Auto — seguir el sistema")
-                        .clicked()
+                    if appearance_icon(
+                        ui,
+                        Appearance::Auto,
+                        settings.appearance == Appearance::Auto,
+                    )
+                    .on_hover_text("Auto — seguir el sistema")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
                     {
                         settings.appearance = Appearance::Auto;
                     }
@@ -137,9 +163,21 @@ fn appearance_icon(ui: &mut egui::Ui, appearance: Appearance, selected: bool) ->
     let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 18.0), egui::Sense::click());
     let painter = ui.painter();
     let selected_fill = ui.visuals().selection.bg_fill;
-    let background = if selected { selected_fill } else { theme::sunken() };
+    let background = if selected {
+        selected_fill
+    } else {
+        theme::sunken()
+    };
     if selected || response.hovered() {
-        painter.rect_filled(rect, egui::CornerRadius::same(3), if selected { selected_fill } else { theme::hover() });
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(3),
+            if selected {
+                selected_fill
+            } else {
+                theme::hover()
+            },
+        );
     }
 
     let center = rect.center();
@@ -946,7 +984,8 @@ impl App {
                                         false => theme::muted(),
                                     }),
                             )
-                            .on_hover_text(&open.path);
+                            .on_hover_text(&open.path)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
                         if label.clicked() {
                             go = Some(which);
                         }
@@ -965,7 +1004,11 @@ impl App {
                                 .frame(false)
                                 .min_size(egui::vec2(16.0, 16.0)),
                             );
-                            if cross.on_hover_text("Close this tab").clicked() {
+                            if cross
+                                .on_hover_text("Cerrar repositorio")
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
                                 shut = Some(which);
                             }
                         }
@@ -1021,7 +1064,11 @@ impl App {
             .frame(false)
             .min_size(egui::vec2(22.0, 20.0)),
         );
-        if button.on_hover_text("Open another repository").clicked() {
+        if button
+            .on_hover_text("Open another repository")
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
             self.pick();
         }
     }
@@ -1712,6 +1759,222 @@ enum View {
     Board,
 }
 
+/// The two questions the left sidebar can answer without changing the main
+/// history view: where are the branches, and what is in this checkout.
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum SidebarTab {
+    Branches,
+    Explorer,
+    Database,
+}
+
+/// One icon in the Explorer-like activity bar along the sidebar's edge.
+fn sidebar_tab_icon(ui: &mut egui::Ui, tab: SidebarTab, selected: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
+    if selected || response.hovered() {
+        ui.painter().rect_filled(
+            rect.shrink(2.0),
+            egui::CornerRadius::same(theme::RADIUS),
+            if selected { theme::chosen() } else { theme::hover() },
+        );
+    }
+    let color = if selected { theme::text() } else { theme::muted() };
+    match tab {
+        SidebarTab::Branches => theme::glyph_at(ui, theme::Glyph::Branch, color, rect.shrink(8.0)),
+        SidebarTab::Explorer => theme::glyph_at(ui, theme::Glyph::Folder, color, rect.shrink(8.0)),
+        SidebarTab::Database => {
+            let body = rect.shrink2(egui::vec2(9.0, 7.0));
+            let stroke = egui::Stroke::new(1.25, color);
+            ui.painter().rect_stroke(body, egui::CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
+            ui.painter().line_segment([egui::pos2(body.left(), body.top() + 4.0), egui::pos2(body.right(), body.top() + 4.0)], stroke);
+            ui.painter().line_segment([egui::pos2(body.left(), body.center().y), egui::pos2(body.right(), body.center().y)], stroke);
+        }
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A working-tree file opened from the Explorer. It is intentionally separate
+/// from `file_view::Looking`, which is a historical file at a particular
+/// commit and must therefore never write into the checkout.
+struct WorkingFile {
+    path: String,
+    draft: String,
+    line_ranges: Option<Vec<std::ops::Range<usize>>>,
+    large: Option<LargeFile>,
+    /// The decoded working-tree image, when this is an image rather than an
+    /// editable text file. Keeping it decoded also means the UI never tries
+    /// to interpret its bytes as UTF-8.
+    image: Option<egui::ColorImage>,
+    texture: Option<egui::TextureHandle>,
+    timeline: gitrust_core::Story,
+    at: Option<Oid>,
+    snapshot: Option<String>,
+    diff: Option<FileDiff>,
+    trouble: Option<String>,
+}
+
+/// A large text file stays on disk: the OS only brings mapped pages into
+/// memory as the viewport needs them. A sparse line index is built on another
+/// thread, so opening a multi-GB log never stalls the UI.
+struct LargeFile {
+    map: std::sync::Arc<memmap2::Mmap>,
+    index: std::sync::mpsc::Receiver<Result<SparseLineIndex, String>>,
+    ready: Option<SparseLineIndex>,
+    query: String,
+    search: Option<std::sync::mpsc::Receiver<Vec<usize>>>,
+    matches: Vec<usize>,
+    match_at: usize,
+    jump_to: Option<usize>,
+}
+
+struct SparseLineIndex {
+    starts: Vec<usize>,
+    lines: usize,
+}
+
+impl LargeFile {
+    fn open(path: &std::path::Path) -> std::io::Result<Self> {
+        let file = std::fs::File::open(path)?;
+        let map = std::sync::Arc::new(unsafe { memmap2::MmapOptions::new().map(&file)? });
+        let scan_path = path.to_path_buf();
+        let (send, index) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<SparseLineIndex, String> {
+                let file = std::fs::File::open(scan_path).map_err(|err| err.to_string())?;
+                let map = unsafe { memmap2::MmapOptions::new().map(&file) }.map_err(|err| err.to_string())?;
+                let mut starts = vec![0];
+                let mut lines = 1;
+                for (at, byte) in map.iter().enumerate() {
+                    if *byte == b'\n' {
+                        lines += 1;
+                        if lines % LARGE_INDEX_STRIDE == 1 { starts.push(at + 1); }
+                    }
+                }
+                Ok(SparseLineIndex { starts, lines })
+            })();
+            let _ = send.send(result);
+        });
+        Ok(Self { map, index, ready: None, query: String::new(), search: None, matches: Vec::new(), match_at: 0, jump_to: None })
+    }
+
+    fn poll(&mut self) {
+        if self.ready.is_none() {
+            if let Ok(Ok(index)) = self.index.try_recv() { self.ready = Some(index); }
+        }
+        if let Some(search) = &self.search {
+            if let Ok(matches) = search.try_recv() {
+                self.matches = matches;
+                self.match_at = 0;
+                self.search = None;
+            }
+        }
+    }
+
+    fn start_search(&mut self) {
+        self.matches.clear();
+        self.match_at = 0;
+        if self.query.is_empty() { self.search = None; return; }
+        let query = self.query.as_bytes().to_vec();
+        let map = self.map.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut found = Vec::new();
+            for (at, window) in map.windows(query.len()).enumerate() {
+                if window == query.as_slice() {
+                    found.push(at);
+                    if found.len() == 10_000 { break; }
+                }
+            }
+            let _ = send.send(found);
+        });
+        self.search = Some(receive);
+    }
+
+    fn line_at_byte(&self, byte: usize) -> usize {
+        let index = self.ready.as_ref().expect("indexed before searching");
+        let block = index.starts.partition_point(|start| *start <= byte).saturating_sub(1);
+        let mut at = index.starts[block];
+        let mut line = block * LARGE_INDEX_STRIDE;
+        while at < byte { if self.map[at] == b'\n' { line += 1; } at += 1; }
+        line
+    }
+
+    fn line(&self, number: usize) -> String {
+        let index = self.ready.as_ref().expect("indexed before drawing");
+        let block = number / LARGE_INDEX_STRIDE;
+        let mut at = *index.starts.get(block).unwrap_or(&0);
+        let mut line = block * LARGE_INDEX_STRIDE;
+        while line < number && at < self.map.len() {
+            if self.map[at] == b'\n' { line += 1; }
+            at += 1;
+        }
+        let limit = (at + LARGE_LINE_PREVIEW).min(self.map.len());
+        let end = self.map[at..limit]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(limit, |offset| at + offset);
+        let mut text = String::from_utf8_lossy(&self.map[at..end]).into_owned();
+        if end == limit && end < self.map.len() && self.map[end] != b'\n' {
+            text.push_str(" …");
+        }
+        text
+    }
+}
+
+/// The Explorer item that determines where a newly named file or folder goes.
+struct ExplorerTarget {
+    path: String,
+    folder: bool,
+}
+
+/// A filesystem rename is kept separate from branch naming: it must retain
+/// the original relative path while the user edits only its final component.
+struct ExplorerRename {
+    path: String,
+    name: String,
+}
+
+struct ExplorerCut {
+    path: String,
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let destination = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &destination)?;
+        } else {
+            std::fs::copy(entry.path(), destination)?;
+        }
+    }
+    Ok(())
+}
+
+fn paths_have_parent(path: &str, paths: &[String]) -> bool {
+    let path = std::path::Path::new(path);
+    paths.iter().any(|parent| {
+        let parent = std::path::Path::new(parent);
+        parent != path && path.starts_with(parent)
+    })
+}
+
+fn line_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (at, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            lines.push(start..at);
+            start = at + 1;
+        }
+    }
+    if start <= text.len() { lines.push(start..text.len()); }
+    lines
+}
+
+/// A small in-place naming prompt for Explorer's create buttons.
+
 struct Open {
     /// What keeps this tab's egui state apart from the other tabs'. Scroll
     /// positions, folded sections and open popups are remembered by widget
@@ -1753,6 +2016,15 @@ struct Open {
     bring: Option<usize>,
     refs: Vec<RefEntry>,
     ref_filter: String,
+    sidebar_tab: SidebarTab,
+    working_file: Option<WorkingFile>,
+    explorer_target: Option<ExplorerTarget>,
+    explorer_create: Option<explorer_view::CreateDraft>,
+    explorer_rename: Option<ExplorerRename>,
+    explorer_cut: Option<ExplorerCut>,
+    explorer_selection: explorer_view::Selection,
+    database_panel: db_view::Panel,
+    database_workspace: Option<db_view::Workspace>,
 
     /// The work laid out in columns, and which project it is filtered by.
     board: Option<Board>,
@@ -2014,6 +2286,7 @@ enum Deed {
         branch: String,
     },
     Review(String),
+    DeleteExplorer(String),
 }
 
 impl Open {
@@ -2078,6 +2351,15 @@ impl Open {
             bring: None,
             refs: Vec::new(),
             ref_filter: String::new(),
+            sidebar_tab: SidebarTab::Branches,
+            working_file: None,
+            explorer_target: None,
+            explorer_create: None,
+            explorer_rename: None,
+            explorer_cut: None,
+            explorer_selection: explorer_view::Selection::default(),
+            database_panel: db_view::Panel::default(),
+            database_workspace: None,
             board: None,
             project: None,
             trail: Vec::new(),
@@ -3019,8 +3301,19 @@ impl Open {
 
         if let Some(remote) = self.remote.as_ref() {
             if how == file_view::Look::Whole {
-                let read = remote.read_working_file(&path).map(|bytes| match String::from_utf8(bytes) { Ok(text) => gitrust_core::Contents::Text(text), Err(err) => gitrust_core::Contents::Binary(err.into_bytes().len()) });
-                if let Some(looking) = &mut self.looking { match read { Ok(whole) => looking.read.whole = Some(whole), Err(err) => looking.trouble = Some(format!("{err:#}")) } }
+                let read =
+                    remote
+                        .read_working_file(&path)
+                        .map(|bytes| match String::from_utf8(bytes) {
+                            Ok(text) => gitrust_core::Contents::Text(text),
+                            Err(err) => gitrust_core::Contents::Binary(err.into_bytes().len()),
+                        });
+                if let Some(looking) = &mut self.looking {
+                    match read {
+                        Ok(whole) => looking.read.whole = Some(whole),
+                        Err(err) => looking.trouble = Some(format!("{err:#}")),
+                    }
+                }
             }
             return;
         }
@@ -3200,7 +3493,9 @@ impl Open {
             conflict_view::Act::Edit(path) => {
                 let read = if let Some(remote) = self.remote.as_ref() {
                     remote.read_working_file(&path).and_then(|bytes| {
-                        String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("{path} is a binary file and cannot be edited here"))
+                        String::from_utf8(bytes).map_err(|_| {
+                            anyhow::anyhow!("{path} is a binary file and cannot be edited here")
+                        })
                     })
                 } else {
                     self.repo().and_then(|repo| repo.clashing_text(&path))
@@ -3340,9 +3635,23 @@ impl Open {
                 self.note_down(move |repo| repo.revert_hunk(at, &path, hunk));
             }
             file_view::Act::Save(text) => {
-                let Some(path) = self.looking.as_ref().map(|looking| looking.path.clone()) else { return };
-                match self.remote.as_ref().ok_or_else(|| anyhow::anyhow!("not a remote checkout")).and_then(|repo| repo.write_working_file(&path, text.as_bytes())) {
-                    Ok(()) => { if let Some(looking) = &mut self.looking { looking.editing = false; looking.read.whole = Some(gitrust_core::Contents::Text(text)); } self.load(); self.said(format!("{path} saved remotely")); }
+                let Some(path) = self.looking.as_ref().map(|looking| looking.path.clone()) else {
+                    return;
+                };
+                match self
+                    .remote
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("not a remote checkout"))
+                    .and_then(|repo| repo.write_working_file(&path, text.as_bytes()))
+                {
+                    Ok(()) => {
+                        if let Some(looking) = &mut self.looking {
+                            looking.editing = false;
+                            looking.read.whole = Some(gitrust_core::Contents::Text(text));
+                        }
+                        self.load();
+                        self.said(format!("{path} saved remotely"));
+                    }
                     Err(err) => self.note_error(format!("{err:#}")),
                 }
             }
@@ -3878,9 +4187,13 @@ impl Open {
         let discarded = match deed {
             Deed::Discard(path) if self.is_remote() => self.run_remote(|repo| repo.discard(&path)),
             Deed::Discard(path) => self.run(|repo| repo.discard(&path)),
-            Deed::DiscardHunk { path, hunk } if self.is_remote() => self.run_remote(|repo| repo.discard_hunk(&path, hunk)),
+            Deed::DiscardHunk { path, hunk } if self.is_remote() => {
+                self.run_remote(|repo| repo.discard_hunk(&path, hunk))
+            }
             Deed::DiscardHunk { path, hunk } => self.run(|repo| repo.discard_hunk(&path, hunk)),
-            Deed::DiscardAll(paths) if self.is_remote() => self.run_remote(|repo| repo.discard_all(&paths)),
+            Deed::DiscardAll(paths) if self.is_remote() => {
+                self.run_remote(|repo| repo.discard_all(&paths))
+            }
             Deed::DiscardAll(paths) => self.run(|repo| repo.discard_all(&paths)),
 
             // The remote one goes out on the network; the one here is instant.
@@ -3921,6 +4234,23 @@ impl Open {
                 self.pulls = None;
                 let doing = format!("opening a pull request for {branch}");
                 return self.spawn(&doing, move |repo| repo.open_pull_request(&branch));
+            }
+            Deed::DeleteExplorer(path) => {
+                let disk_path = std::path::Path::new(&self.path).join(&path);
+                let result = if disk_path.is_dir() {
+                    std::fs::remove_dir_all(&disk_path)
+                } else {
+                    std::fs::remove_file(&disk_path)
+                };
+                match result {
+                    Ok(()) => {
+                        self.working_file = None;
+                        self.refresh();
+                        self.said(format!("{path} deleted"));
+                    }
+                    Err(err) => self.note_error(format!("could not delete {}: {err}", disk_path.display())),
+                }
+                return;
             }
             Deed::DeleteBranch { name, .. } => {
                 return match self.repo().and_then(|repo| repo.delete_branch(&name)) {
@@ -4391,9 +4721,13 @@ impl Open {
                 return self.note_error("it needs a name".to_string());
             }
             match naming.deed {
-                Named::BranchAt(oid) if self.is_remote() => { self.run_remote(|repo| repo.branch_at(&name, oid).map(|_| ())); }
+                Named::BranchAt(oid) if self.is_remote() => {
+                    self.run_remote(|repo| repo.branch_at(&name, oid).map(|_| ()));
+                }
                 Named::BranchAt(oid) => self.note_down(move |repo| repo.branch_at(&name, oid)),
-                Named::Rename(old) if self.is_remote() => { self.run_remote(|repo| repo.rename_branch(&old, &name).map(|_| ())); }
+                Named::Rename(old) if self.is_remote() => {
+                    self.run_remote(|repo| repo.rename_branch(&old, &name).map(|_| ()));
+                }
                 Named::Rename(old) => self.note_down(move |repo| repo.rename_branch(&old, &name)),
             };
         } else if close {
@@ -4459,11 +4793,15 @@ impl Open {
                         .ok(),
                 };
             }
-            Action::Stage(path) if self.is_remote() => { self.run_remote(|repo| repo.stage(&path)); }
+            Action::Stage(path) if self.is_remote() => {
+                self.run_remote(|repo| repo.stage(&path));
+            }
             Action::Stage(path) => {
                 self.run(|repo| repo.stage(&path));
             }
-            Action::Unstage(path) if self.is_remote() => { self.run_remote(|repo| repo.unstage(&path)); }
+            Action::Unstage(path) if self.is_remote() => {
+                self.run_remote(|repo| repo.unstage(&path));
+            }
             Action::Unstage(path) => {
                 self.run(|repo| repo.unstage(&path));
             }
@@ -4516,7 +4854,12 @@ impl Open {
                 );
             }
             Action::StageAll if self.is_remote() => {
-                let paths: Vec<String> = self.work.unstaged.iter().map(|file| file.path.clone()).collect();
+                let paths: Vec<String> = self
+                    .work
+                    .unstaged
+                    .iter()
+                    .map(|file| file.path.clone())
+                    .collect();
                 self.run_remote(|repo| repo.stage_all(&paths));
             }
             Action::StageAll => {
@@ -4525,7 +4868,12 @@ impl Open {
                 self.run(|repo| repo.stage_all(&paths));
             }
             Action::UnstageAll if self.is_remote() => {
-                let paths: Vec<String> = self.work.staged.iter().map(|file| file.path.clone()).collect();
+                let paths: Vec<String> = self
+                    .work
+                    .staged
+                    .iter()
+                    .map(|file| file.path.clone())
+                    .collect();
                 self.run_remote(|repo| repo.unstage_all(&paths));
             }
             Action::UnstageAll => {
@@ -4620,10 +4968,18 @@ impl Open {
                 Action::PushForce => self.run_remote(|repo| repo.push_force().map(|_| ())),
                 Action::PushTags => self.run_remote(|repo| repo.push_tags().map(|_| ())),
                 Action::Branch(name) => self.run_remote(|repo| repo.branch_here(&name).map(|_| ())),
-                Action::StashSave(message) => self.run_remote(|repo| repo.stash_save(&message).map(|_| ())),
-                Action::StashPop(index) => self.run_remote(|repo| repo.stash_pop(index).map(|_| ())),
-                Action::StashApply(index) => self.run_remote(|repo| repo.stash_apply(index).map(|_| ())),
-                Action::StashDrop(index) => self.run_remote(|repo| repo.stash_drop(index).map(|_| ())),
+                Action::StashSave(message) => {
+                    self.run_remote(|repo| repo.stash_save(&message).map(|_| ()))
+                }
+                Action::StashPop(index) => {
+                    self.run_remote(|repo| repo.stash_pop(index).map(|_| ()))
+                }
+                Action::StashApply(index) => {
+                    self.run_remote(|repo| repo.stash_apply(index).map(|_| ()))
+                }
+                Action::StashDrop(index) => {
+                    self.run_remote(|repo| repo.stash_drop(index).map(|_| ()))
+                }
             };
             return;
         }
@@ -4669,11 +5025,12 @@ impl Open {
     fn draw(&mut self, ctx: &egui::Context, settings: &mut Settings) {
         self.top_bar(ctx, settings);
         self.confirm_dialog(ctx);
+        self.explorer_rename_dialog(ctx);
         self.note_dialog(ctx);
         self.name_dialog(ctx);
         self.join_menu(ctx);
         self.status_bar(ctx);
-        self.refs_panel(ctx);
+        self.refs_panel(ctx, settings);
 
         if self.view == View::History
             && self.looking.is_none()
@@ -4741,6 +5098,23 @@ impl Open {
             if let Some(act) = act {
                 self.act_on_rewrite(act);
             }
+            self.toasting(ctx);
+            return;
+        }
+
+        // Files chosen in Explorer are the files as they stand in the
+        // checkout, so the central area is a real editor rather than the
+        // read-only historical-file view below.
+        if self.working_file.is_some() {
+            self.working_file_panel(ctx);
+            self.toasting(ctx);
+            return;
+        }
+
+        if let Some(workspace) = &mut self.database_workspace {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(theme::canvas()).inner_margin(egui::Margin::symmetric(14, 10)))
+                .show(ctx, |ui| db_view::workspace(ui, workspace));
             self.toasting(ctx);
             return;
         }
@@ -4989,6 +5363,577 @@ impl Open {
         });
 
         self.toasting(ctx);
+    }
+
+    /// Opens a working-tree file in the central editor.
+    fn open_working_file(&mut self, path: String) {
+        let disk_path = std::path::Path::new(&self.path).join(&path);
+        if std::fs::metadata(&disk_path).is_ok_and(|meta| meta.len() as usize > LARGE_FILE) {
+            match LargeFile::open(&disk_path) {
+                Ok(large) => {
+                    self.looking = None;
+                    let timeline = self
+                        .repo()
+                        .and_then(|repo| repo.file_history(&path, FILE_HISTORY))
+                        .unwrap_or_default();
+                    self.working_file = Some(WorkingFile {
+                        path,
+                        draft: String::new(),
+                        line_ranges: None,
+                        large: Some(large),
+                        image: None,
+                        texture: None,
+                        timeline,
+                        at: None,
+                        snapshot: None,
+                        diff: None,
+                        trouble: None,
+                    });
+                    return;
+                }
+                Err(err) => {
+                    self.note_error(format!("could not map {}: {err}", disk_path.display()));
+                    return;
+                }
+            }
+        }
+        match std::fs::read(&disk_path) {
+            Ok(bytes) => {
+                // Decode first: valid image data is deliberately not UTF-8.
+                // Files which are neither images nor text retain the useful
+                // UTF-8 error that this editor has always shown.
+                let image = image::load_from_memory(&bytes).ok().map(|image| {
+                    let size = [image.width() as usize, image.height() as usize];
+                    let rgba = image.into_rgba8();
+                    egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw())
+                });
+                let draft = if image.is_none() {
+                    match String::from_utf8(bytes) {
+                        Ok(text) => text,
+                        Err(err) => {
+                            self.note_error(format!("could not open {}: {err}", disk_path.display()));
+                            return;
+                        }
+                    }
+                } else {
+                    String::new()
+                };
+                self.looking = None;
+                let timeline = self
+                    .repo()
+                    .and_then(|repo| repo.file_history(&path, FILE_HISTORY))
+                    .unwrap_or_default();
+                self.working_file = Some(WorkingFile {
+                    path,
+                    draft,
+                    image,
+                    texture: None,
+                    line_ranges: None,
+                    large: None,
+                    timeline,
+                    at: None,
+                    snapshot: None,
+                    diff: None,
+                    trouble: None,
+                });
+            }
+            Err(err) => self.note_error(format!("could not open {}: {err}", disk_path.display())),
+        }
+    }
+
+    /// Shows the selected historical version and what that commit changed.
+    fn show_working_file_commit(&mut self, oid: Oid) {
+        let Some(path) = self.working_file.as_ref().map(|file| file.path.clone()) else {
+            return;
+        };
+        let result = self.repo().and_then(|repo| {
+            Ok((
+                repo.file_at(oid, &path)?,
+                repo.commit_file_diff_full(oid, &path)?,
+            ))
+        });
+
+        let Some(file) = self.working_file.as_mut() else {
+            return;
+        };
+        file.at = Some(oid);
+        match result {
+            Ok((gitrust_core::Contents::Text(text), diff)) => {
+                file.snapshot = Some(text);
+                file.diff = Some(diff);
+                file.trouble = None;
+            }
+            Ok((gitrust_core::Contents::Binary(size), diff)) => {
+                file.snapshot = None;
+                file.diff = Some(diff);
+                file.trouble = Some(format!("This version is binary ({size} bytes)"));
+            }
+            Ok((gitrust_core::Contents::Absent, diff)) => {
+                file.snapshot = None;
+                file.diff = Some(diff);
+                file.trouble = Some("This file did not exist at this commit".to_string());
+            }
+            Err(err) => {
+                file.snapshot = None;
+                file.diff = None;
+                file.trouble = Some(format!("{err:#}"));
+            }
+        }
+    }
+
+    /// Names and creates an Explorer entry beside the selected item, or in
+    /// the repository root when nothing has been selected.
+    fn start_explorer_create(&mut self, folder: bool) {
+        let parent = match &self.explorer_target {
+            Some(target) if target.folder => target.path.clone(),
+            Some(target) => std::path::Path::new(&target.path)
+                .parent()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            None => String::new(),
+        };
+        self.explorer_create = Some(explorer_view::CreateDraft { parent, folder, name: String::new() });
+    }
+
+    fn explorer_create_dialog(&mut self, ctx: &egui::Context) {
+        let mut make = false;
+        let mut cancel = false;
+        let Some(state) = self.explorer_create.as_mut() else {
+            return;
+        };
+        let title = if state.folder {
+            "Nueva carpeta"
+        } else {
+            "Nuevo fichero"
+        };
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label("Nombre");
+                let entry = ui.add(
+                    egui::TextEdit::singleline(&mut state.name)
+                        .desired_width(260.0)
+                        .hint_text(if state.folder {
+                            "carpeta"
+                        } else {
+                            "archivo.rs"
+                        }),
+                );
+                entry.request_focus();
+                ui.horizontal(|ui| {
+                    cancel = ui.button("Cancelar").clicked();
+                    make = ui.button("Crear").clicked()
+                        || (entry.lost_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                });
+            });
+
+        if cancel {
+            self.explorer_create = None;
+        } else if make {
+            let state = self.explorer_create.take().expect("create dialog is open");
+            self.create_explorer_entry(state);
+        }
+    }
+
+    fn create_explorer_entry(&mut self, create: explorer_view::CreateDraft) {
+        let name = create.name.trim();
+        let name_path = std::path::Path::new(name);
+        let one_name = name_path.components().count() == 1
+            && matches!(
+                name_path.components().next(),
+                Some(std::path::Component::Normal(_))
+            );
+        if !one_name {
+            self.note_error("enter one file or folder name, without a path".to_string());
+            return;
+        }
+
+        let mut parent = std::path::PathBuf::from(&self.path);
+        parent.push(&create.parent);
+        let disk_path = parent.join(name);
+        let relative = disk_path
+            .strip_prefix(&self.path)
+            .unwrap_or(&disk_path)
+            .to_string_lossy()
+            .into_owned();
+
+        let result = if create.folder {
+            std::fs::create_dir(&disk_path)
+        } else {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&disk_path)
+                .map(|_| ())
+        };
+        match result {
+            Ok(()) => {
+                self.explorer_target = Some(ExplorerTarget {
+                    path: relative.clone(),
+                    folder: create.folder,
+                });
+                if create.folder {
+                    self.said(format!("carpeta {relative} creada"));
+                } else {
+                    self.open_working_file(relative.clone());
+                    self.said(format!("fichero {relative} creado"));
+                }
+            }
+            Err(err) => self.note_error(format!("could not create {}: {err}", disk_path.display())),
+        }
+    }
+
+    fn start_explorer_rename(&mut self, path: String) {
+        let name = std::path::Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.explorer_rename = Some(ExplorerRename { path, name });
+    }
+
+    fn explorer_rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some(rename) = self.explorer_rename.as_mut() else {
+            return;
+        };
+        let mut save = false;
+        let mut cancel = false;
+        egui::Window::new("Rename")
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                let entry = ui.add(egui::TextEdit::singleline(&mut rename.name).desired_width(280.0));
+                entry.request_focus();
+                ui.horizontal(|ui| {
+                    cancel = ui.button("Cancel").clicked();
+                    save = ui.button("Rename").clicked()
+                        || (entry.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                });
+            });
+        if cancel {
+            self.explorer_rename = None;
+            return;
+        }
+        if !save {
+            return;
+        }
+        let Some(rename) = self.explorer_rename.take() else {
+            return;
+        };
+        let name = std::path::Path::new(rename.name.trim());
+        let valid = name.components().count() == 1
+            && matches!(name.components().next(), Some(std::path::Component::Normal(_)));
+        if !valid {
+            self.note_error("enter one file or folder name, without a path".to_string());
+            return;
+        }
+        let from = std::path::Path::new(&self.path).join(&rename.path);
+        let to = from.parent().unwrap_or(std::path::Path::new(&self.path)).join(name);
+        match std::fs::rename(&from, &to) {
+            Ok(()) => {
+                self.working_file = None;
+                self.refresh();
+                self.said(format!("{} renamed", rename.path));
+            }
+            Err(err) => self.note_error(format!("could not rename {}: {err}", from.display())),
+        }
+    }
+
+    fn duplicate_explorer_entry(&mut self, path: String) {
+        let from = std::path::Path::new(&self.path).join(&path);
+        let Some(parent) = from.parent() else { return };
+        let stem = from.file_stem().and_then(|name| name.to_str()).unwrap_or("copy");
+        let extension = from.extension().and_then(|extension| extension.to_str());
+        let mut number = 1;
+        let to = loop {
+            let suffix = if number == 1 { " copy".to_string() } else { format!(" copy {number}") };
+            let name = match extension {
+                Some(extension) => format!("{stem}{suffix}.{extension}"),
+                None => format!("{stem}{suffix}"),
+            };
+            let candidate = parent.join(name);
+            if !candidate.exists() { break candidate; }
+            number += 1;
+        };
+        let result = if from.is_dir() { copy_dir(&from, &to) } else { std::fs::copy(&from, &to).map(|_| ()) };
+        match result {
+            Ok(()) => { self.refresh(); self.said(format!("{} duplicated", path)); }
+            Err(err) => self.note_error(format!("could not duplicate {}: {err}", from.display())),
+        }
+    }
+
+    fn paste_explorer_cut(&mut self, target: String) {
+        let Some(cut_path) = self.explorer_cut.as_ref().map(|cut| cut.path.clone()) else { return };
+        let from = std::path::Path::new(&self.path).join(&cut_path);
+        let target = std::path::Path::new(&self.path).join(target);
+        let destination_folder = if target.is_dir() {
+            target
+        } else {
+            target.parent().unwrap_or(std::path::Path::new(&self.path)).to_path_buf()
+        };
+        let Some(name) = from.file_name() else { return };
+        let to = destination_folder.join(name);
+        if from == to {
+            self.note_error("choose a different destination".to_string());
+            return;
+        }
+        if to.exists() {
+            self.note_error(format!("{} already exists", to.display()));
+            return;
+        }
+        match std::fs::rename(&from, &to) {
+            Ok(()) => {
+                self.explorer_cut = None;
+                self.working_file = None;
+                self.refresh();
+                self.said(format!("{cut_path} moved"));
+            }
+            Err(err) => self.note_error(format!("could not move {}: {err}", from.display())),
+        }
+    }
+
+    fn move_explorer_entries(&mut self, paths: Vec<String>, folder: String) {
+        let destination = std::path::Path::new(&self.path).join(&folder);
+        if paths.is_empty() || !destination.is_dir() {
+            return;
+        }
+        // A selected child follows its selected parent, rather than being
+        // moved twice after the parent has already carried it along.
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter(|path| !paths_have_parent(path, &self.explorer_selection.paths))
+            .collect();
+        for path in &paths {
+            let source = std::path::Path::new(&self.path).join(path);
+            if destination.starts_with(&source) {
+                return self.note_error("a folder cannot be moved into itself".to_string());
+            }
+            let Some(name) = source.file_name() else { return };
+            if destination.join(name).exists() {
+                return self.note_error(format!("{} already exists in the destination", name.to_string_lossy()));
+            }
+        }
+        for path in &paths {
+            let source = std::path::Path::new(&self.path).join(path);
+            let name = source.file_name().expect("checked above");
+            if let Err(err) = std::fs::rename(&source, destination.join(name)) {
+                return self.note_error(format!("could not move {}: {err}", source.display()));
+            }
+        }
+        self.explorer_selection.paths.clear();
+        self.working_file = None;
+        self.refresh();
+        self.said(format!("{} item(s) moved", paths.len()));
+    }
+
+    /// The central editor for a file selected in Explorer.
+    fn working_file_panel(&mut self, ctx: &egui::Context) {
+        let mut save = None;
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::file_surface())
+                    .inner_margin(egui::Margin::symmetric(14, 10)),
+            )
+            .show(ctx, |ui| {
+                ui.push_id(self.salt, |ui| {
+                    let Some(file) = self.working_file.as_mut() else {
+                        return;
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(&file.path)
+                                .font(theme::medium(13.5))
+                                .color(theme::text()),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if file.at.is_some()
+                                && ui
+                                    .button("Copia de trabajo")
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                            {
+                                file.at = None;
+                                file.snapshot = None;
+                                file.diff = None;
+                                file.trouble = None;
+                            }
+                            let shortcut = ui.input(|input| {
+                                input.modifiers.command && input.key_pressed(egui::Key::S)
+                            });
+                            if file.at.is_none()
+                                && file.image.is_none()
+                                && file.line_ranges.is_none()
+                                && file.large.is_none()
+                                && (ui
+                                    .button("Guardar")
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                    || shortcut)
+                            {
+                                save = Some((file.path.clone(), file.draft.clone()));
+                            }
+                        });
+                    });
+                    theme::rule(ui);
+                    ui.add_space(6.0);
+                    // A timeline selection keeps its existing diff view. The
+                    // centred preview is the working copy of the image.
+                    if let Some(large) = file.large.as_mut().filter(|_| file.at.is_none()) {
+                        large.poll();
+                        match large.ready.as_ref().map(|index| index.lines) {
+                            Some(lines) => {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new("Large-file engine · memory mapped").color(theme::muted()));
+                                    let changed = ui.add(
+                                        egui::TextEdit::singleline(&mut large.query)
+                                            .hint_text("Search")
+                                            .desired_width(180.0),
+                                    ).changed();
+                                    if changed { large.start_search(); }
+                                    if large.search.is_some() { ui.spinner(); }
+                                    if !large.matches.is_empty() {
+                                        ui.label(format!("{} matches", large.matches.len()));
+                                        if ui.button("‹").clicked() {
+                                            large.match_at = large.match_at.saturating_sub(1);
+                                            large.jump_to = Some(large.line_at_byte(large.matches[large.match_at]));
+                                        }
+                                        if ui.button("›").clicked() {
+                                            large.match_at = (large.match_at + 1).min(large.matches.len() - 1);
+                                            large.jump_to = Some(large.line_at_byte(large.matches[large.match_at]));
+                                        }
+                                    }
+                                });
+                                let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+                                let mut scroll = egui::ScrollArea::vertical()
+                                    .id_salt(("mapped-working-file", &file.path))
+                                    .auto_shrink([false, false]);
+                                if let Some(line) = large.jump_to.take() {
+                                    scroll = scroll.vertical_scroll_offset(line as f32 * row_height);
+                                }
+                                scroll.show_rows(ui, row_height, lines, |ui, rows| {
+                                        for line in rows {
+                                            ui.horizontal(|ui| {
+                                                ui.label(egui::RichText::new(format!("{:>9}", line + 1)).font(theme::mono(12.0)).color(theme::faint()));
+                                                ui.label(egui::RichText::new(large.line(line)).font(theme::mono(12.0)).color(theme::text()));
+                                            });
+                                        }
+                                    });
+                            }
+                            None => {
+                                ui.spinner();
+                                ui.label("Indexing lines in the background…");
+                                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                            }
+                        }
+                    } else if let Some(image) = file.image.as_ref().filter(|_| file.at.is_none()) {
+                        let texture = file.texture.get_or_insert_with(|| {
+                            ctx.load_texture(
+                                format!("working-file-image:{}", file.path),
+                                image.clone(),
+                                egui::TextureOptions::default(),
+                            )
+                        });
+                        let available = ui.available_size();
+                        let source = texture.size_vec2();
+                        let scale = (available.x / source.x)
+                            .min(available.y / source.y)
+                            .min(1.0);
+                        let size = source * scale;
+                        ui.allocate_ui_with_layout(
+                            available,
+                            egui::Layout::top_down(egui::Align::Center),
+                            |ui| {
+                                ui.add_space(((available.y - size.y) / 2.0).max(0.0));
+                                ui.image((texture.id(), size));
+                            },
+                        );
+                    } else {
+                        if file.at.is_none() && file.line_ranges.is_some() {
+                            ui.label(
+                                egui::RichText::new("Large file — read-only, virtualised view")
+                                    .color(theme::muted()),
+                            );
+                            let ranges = file.line_ranges.as_ref().expect("checked above");
+                            let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+                            egui::ScrollArea::vertical()
+                                .id_salt(("large-working-file", &file.path))
+                                .auto_shrink([false, false])
+                                .show_rows(ui, row_height, ranges.len(), |ui, rows| {
+                                    for line in rows {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!("{:>6}", line + 1))
+                                                    .font(theme::mono(12.0))
+                                                    .color(theme::faint()),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(&file.draft[ranges[line].clone()])
+                                                    .font(theme::mono(12.0))
+                                                    .color(theme::text()),
+                                            );
+                                        });
+                                    }
+                                });
+                        } else {
+                            egui::ScrollArea::vertical()
+                            .id_salt(("working-file-editor", &file.path, file.at))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                            if let Some(trouble) = &file.trouble {
+                                ui.label(egui::RichText::new(trouble).color(theme::removed()));
+                            }
+                            match (&mut file.snapshot, &file.diff) {
+                                (_, Some(diff)) if file.at.is_some() => {
+                                    for hunk in &diff.hunks {
+                                        diff_view::header(ui, hunk);
+                                        diff_view::lines(ui, hunk, &file.path);
+                                        ui.add_space(6.0);
+                                    }
+                                }
+                                _ if file.at.is_some() => {}
+                                _ => {
+                                    let path = file.path.clone();
+                                    let mut layouter =
+                                        move |ui: &egui::Ui, text: &str, wrap_width: f32| {
+                                            ui.fonts(|fonts| {
+                                                fonts.layout_job(syntax::editor_layout(
+                                                    text,
+                                                    &path,
+                                                    wrap_width,
+                                                    theme::mono(12.0),
+                                                ))
+                                            })
+                                        };
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut file.draft)
+                                            .desired_width(f32::INFINITY)
+                                            .desired_rows(32)
+                                            .font(theme::mono(12.0))
+                                            .code_editor()
+                                            .layouter(&mut layouter),
+                                    );
+                                }
+                            }
+                            });
+                        }
+                    }
+                });
+            });
+
+        if let Some((path, text)) = save {
+            let disk_path = std::path::Path::new(&self.path).join(&path);
+            match std::fs::write(&disk_path, text) {
+                Ok(()) => {
+                    self.refresh();
+                    self.said(format!("{path} guardado"));
+                }
+                Err(err) => {
+                    self.note_error(format!("could not save {}: {err}", disk_path.display()))
+                }
+            }
+        }
     }
 
     /// The band that says something is half-done.
@@ -5417,12 +6362,14 @@ impl Open {
                         reload = ui
                             .add_enabled(self.job.is_none(), egui::Button::new("↻"))
                             .on_hover_text("Reload")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .clicked();
                         ui.add_space(6.0);
                         appearance_changed = appearance_control(ui, settings);
                         ui.add_space(6.0);
                         ui.toggle_value(&mut waves, "Waves")
-                            .on_hover_text("The wave the pointer leaves in the graph");
+                            .on_hover_text("The wave the pointer leaves in the graph")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
                     });
 
                     if waves != settings.waves || appearance_changed {
@@ -5550,7 +6497,9 @@ impl Open {
             ui.button(egui::RichText::new(format!("{name}     ")).font(theme::medium(12.5)));
         theme::caret(ui, &button);
         let hint = self.path.clone();
-        let button = button.on_hover_text(hint);
+        let button = button
+            .on_hover_text(hint)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         let id = ui.make_persistent_id("menu-repo");
 
         if button.clicked() {
@@ -5576,7 +6525,7 @@ impl Open {
                                 egui::RichText::new("path to a repository").color(theme::faint()),
                             ),
                     );
-                    go = ui.button("Open").clicked()
+                    go = ui.button("Open").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
                         || (entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 });
 
@@ -5618,11 +6567,14 @@ impl Open {
             .inner_margin(egui::Margin::symmetric(2, 2))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                ui.selectable_value(&mut self.view, View::History, "History");
+                ui.selectable_value(&mut self.view, View::History, "History")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
 
-                let changes = ui.selectable_value(&mut self.view, View::Changes, "Changes");
+                let changes = ui.selectable_value(&mut self.view, View::Changes, "Changes")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
                 if board {
-                    ui.selectable_value(&mut self.view, View::Board, "Board");
+                    ui.selectable_value(&mut self.view, View::Board, "Board")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
                 }
                 if pending > 0 {
                     ui.label(
@@ -5771,8 +6723,9 @@ impl Open {
 
     /// The references come along always, whether you look at the history or
     /// at the changes.
-    fn refs_panel(&mut self, ctx: &egui::Context) {
+    fn refs_panel(&mut self, ctx: &egui::Context, settings: &mut Settings) {
         let mut picked = None;
+        let mut database_act = None;
         let remote_checkout = self.is_remote();
         // With a detached HEAD there is no branch to bring anything into.
         let on_branch = self.refs.iter().any(|entry| entry.is_head);
@@ -5787,23 +6740,171 @@ impl Open {
                     .inner_margin(egui::Margin::symmetric(10, 0)),
             )
             .show(ctx, |ui| {
-                ui.add_enabled_ui(true, |ui| {
-                    picked = refs_view::show(
-                        ui,
-                        &self.refs,
-                        &self.worktrees,
-                        std::path::Path::new(&self.path),
-                        &mut self.ref_filter,
-                        self.selected_commit,
-                        on_branch.then_some(self.head.as_str()),
-                        self.job.is_some(),
-                        remote_checkout,
-                    );
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        if sidebar_tab_icon(ui, SidebarTab::Branches, self.sidebar_tab == SidebarTab::Branches)
+                            .on_hover_text("Ramas")
+                            .clicked()
+                        {
+                        self.sidebar_tab = SidebarTab::Branches;
+                        self.working_file = None;
+                        self.database_workspace = None;
+                        self.view = View::History;
+                    }
+                        if sidebar_tab_icon(ui, SidebarTab::Explorer, self.sidebar_tab == SidebarTab::Explorer)
+                            .on_hover_text("Explorer")
+                            .clicked()
+                        {
+                        self.sidebar_tab = SidebarTab::Explorer;
+                    }
+                        if sidebar_tab_icon(ui, SidebarTab::Database, self.sidebar_tab == SidebarTab::Database)
+                            .on_hover_text("Base de datos")
+                            .clicked()
+                        {
+                        self.sidebar_tab = SidebarTab::Database;
+                        self.working_file = None;
+                    }
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                    // This column must consume the space left by the activity
+                    // bar, never advertise its own preferred width: otherwise
+                    // switching back to branches makes the resizable panel
+                    // grow by one activity-bar width for a frame.
+                    ui.set_min_width(0.0);
+                    ui.set_max_width(ui.available_width());
+                    theme::rule(ui);
+
+                match self.sidebar_tab {
+                    SidebarTab::Branches => {
+                        ui.add_enabled_ui(true, |ui| {
+                            picked = refs_view::show(
+                                ui,
+                                &self.refs,
+                                &self.worktrees,
+                                std::path::Path::new(&self.path),
+                                &mut self.ref_filter,
+                                self.selected_commit,
+                                on_branch.then_some(self.head.as_str()),
+                                self.job.is_some(),
+                                remote_checkout,
+                            );
+                        });
+                    }
+                    SidebarTab::Explorer if !remote_checkout => {
+                        let timeline = self
+                            .working_file
+                            .as_ref()
+                            .map(|file| (&file.timeline, file.at));
+                        let open_file = self.working_file.as_ref().map(|file| file.path.as_str());
+                        match explorer_view::show(
+                            ui,
+                            std::path::Path::new(&self.path),
+                            timeline,
+                            open_file,
+                            self.explorer_create.as_mut(),
+                            self.explorer_cut.is_some(),
+                            &mut self.explorer_selection,
+                        ) {
+                            Some(explorer_view::Act::Open(path)) => {
+                                self.explorer_target = Some(ExplorerTarget {
+                                    path: path.clone(),
+                                    folder: false,
+                                });
+                                self.open_working_file(path);
+                            }
+                            Some(explorer_view::Act::ShowCommit(oid)) => {
+                                self.show_working_file_commit(oid)
+                            }
+                            Some(explorer_view::Act::SelectFolder(path)) => {
+                                self.explorer_target = Some(ExplorerTarget { path, folder: true });
+                            }
+                            Some(explorer_view::Act::CreateFile) => {
+                                self.start_explorer_create(false);
+                            }
+                            Some(explorer_view::Act::CreateFolder) => {
+                                self.start_explorer_create(true);
+                            }
+                            Some(explorer_view::Act::CreateNamed) => {
+                                if let Some(draft) = self.explorer_create.take() { self.create_explorer_entry(draft); }
+                            }
+                            Some(explorer_view::Act::CancelCreate) => self.explorer_create = None,
+                            Some(explorer_view::Act::Cut(path)) => {
+                                self.explorer_cut = Some(ExplorerCut { path: path.clone() });
+                                self.said(format!("{path} ready to move"));
+                            }
+                            Some(explorer_view::Act::Copy(path)) => {
+                                ctx.copy_text(std::path::Path::new(&self.path).join(&path).display().to_string());
+                                self.said(format!("{path} copied to clipboard"));
+                            }
+                            Some(explorer_view::Act::CopyPath(path)) => {
+                                ctx.copy_text(std::path::Path::new(&self.path).join(&path).display().to_string());
+                                self.said("path copied".to_string());
+                            }
+                            Some(explorer_view::Act::CopyRelativePath(path)) => {
+                                ctx.copy_text(path);
+                                self.said("relative path copied".to_string());
+                            }
+                            Some(explorer_view::Act::Rename(path)) => self.start_explorer_rename(path),
+                            Some(explorer_view::Act::Delete(path)) => self.ask(
+                                format!("Delete {path}?"),
+                                "This removes it from the working tree. Git may still retain a committed version, but uncommitted changes cannot be recovered here.",
+                                "Delete",
+                                Deed::DeleteExplorer(path),
+                            ),
+                            Some(explorer_view::Act::Duplicate(path)) => self.duplicate_explorer_entry(path),
+                            Some(explorer_view::Act::Paste(target)) => self.paste_explorer_cut(target),
+                            Some(explorer_view::Act::MoveToFolder { paths, folder }) => {
+                                self.move_explorer_entries(paths, folder)
+                            }
+                            None => {}
+                        }
+                    }
+                    SidebarTab::Explorer => {
+                        ui.add_space(12.0);
+                        theme::empty(ui, "Explorer is unavailable for a remote checkout");
+                    }
+                    SidebarTab::Database => {
+                        database_act = db_view::show(ui, &mut self.database_panel, &settings.databases);
+                    }
+                    };
+                    });
                 });
             });
 
         if let Some(picked) = picked {
             self.act_on_ref(picked, ctx);
+        }
+        match database_act {
+            Some(db_view::Act::Connect { request, save }) => match db_view::connect(&request) {
+                Ok(catalog) => {
+                    let name = catalog.connection.name.clone();
+                    if save {
+                        settings.remember_database(catalog.connection.clone());
+                        match settings.save() {
+                            Ok(()) => self.said(format!("connected to {name}")),
+                            Err(err) => self.note_error(format!("connected, but could not save database connection: {err:#}")),
+                        }
+                    } else {
+                        self.said(format!("connection to {name} verified"));
+                    }
+                    self.database_panel.connected(catalog);
+                }
+                Err(error) => self.database_panel.failed(error),
+            },
+            Some(db_view::Act::Edit(connection)) => self.database_panel.edit(connection),
+            Some(db_view::Act::OpenTable(catalog, database, table)) => {
+                self.database_workspace = Some(db_view::Workspace::table(catalog, database, table));
+            }
+            Some(db_view::Act::Delete(name)) => {
+                settings.forget_database(&name);
+                self.database_panel.forget(&name);
+                match settings.save() {
+                    Ok(()) => self.said(format!("database connection {name} deleted")),
+                    Err(err) => self.note_error(format!("could not remove database connection: {err:#}")),
+                }
+            }
+            None => {}
         }
     }
 
@@ -5815,31 +6916,94 @@ impl Open {
     fn act_on_ref(&mut self, picked: refs_view::Pick, ctx: &egui::Context) {
         if self.is_remote() {
             let result = match picked {
-                refs_view::Pick::Show(oid) => { self.reveal_commit(oid); self.view = View::History; return; }
-                refs_view::Pick::Switch { name, remote: true } => self.remote.as_ref().map(|repo| repo.checkout_remote(&name)),
-                refs_view::Pick::Switch { name, remote: false } => self.remote.as_ref().map(|repo| repo.checkout_branch(&name)),
+                refs_view::Pick::Show(oid) => {
+                    self.reveal_commit(oid);
+                    self.view = View::History;
+                    return;
+                }
+                refs_view::Pick::Switch { name, remote: true } => {
+                    self.remote.as_ref().map(|repo| repo.checkout_remote(&name))
+                }
+                refs_view::Pick::Switch {
+                    name,
+                    remote: false,
+                } => self.remote.as_ref().map(|repo| repo.checkout_branch(&name)),
                 refs_view::Pick::Merge(name) => self.remote.as_ref().map(|repo| repo.merge(&name)),
-                refs_view::Pick::Rebase(name) => self.remote.as_ref().map(|repo| repo.rebase_onto(&name)),
-                refs_view::Pick::Pull => self.remote.as_ref().map(|repo| repo.pull(PullMode::Merge)),
-                refs_view::Pick::Push(name) => self.remote.as_ref().map(|repo| repo.push_branch(&name)),
-                refs_view::Pick::Follow { branch, upstream } => self.remote.as_ref().map(|repo| repo.set_upstream(&branch, upstream.as_deref())),
-                refs_view::Pick::DeleteBranch { name, remote } => { self.ask_delete_branch(name, remote); return; }
-                refs_view::Pick::DeleteTag(name) => self.remote.as_ref().map(|repo| repo.delete_tag(&name).map(|_| format!("tag {name} deleted"))),
+                refs_view::Pick::Rebase(name) => {
+                    self.remote.as_ref().map(|repo| repo.rebase_onto(&name))
+                }
+                refs_view::Pick::Pull => {
+                    self.remote.as_ref().map(|repo| repo.pull(PullMode::Merge))
+                }
+                refs_view::Pick::Push(name) => {
+                    self.remote.as_ref().map(|repo| repo.push_branch(&name))
+                }
+                refs_view::Pick::Follow { branch, upstream } => self
+                    .remote
+                    .as_ref()
+                    .map(|repo| repo.set_upstream(&branch, upstream.as_deref())),
+                refs_view::Pick::DeleteBranch { name, remote } => {
+                    self.ask_delete_branch(name, remote);
+                    return;
+                }
+                refs_view::Pick::DeleteTag(name) => self.remote.as_ref().map(|repo| {
+                    repo.delete_tag(&name)
+                        .map(|_| format!("tag {name} deleted"))
+                }),
                 refs_view::Pick::BranchAt(oid) => {
-                    self.naming = Some(Naming { title: format!("A branch at {}", &oid.to_string()[..7]), hint: "feat/something".to_string(), verb: "Make it".to_string(), draft: String::new(), deed: Named::BranchAt(oid) });
+                    self.naming = Some(Naming {
+                        title: format!("A branch at {}", &oid.to_string()[..7]),
+                        hint: "feat/something".to_string(),
+                        verb: "Make it".to_string(),
+                        draft: String::new(),
+                        deed: Named::BranchAt(oid),
+                    });
                     return;
                 }
                 refs_view::Pick::Rename(name) => {
-                    self.naming = Some(Naming { title: format!("Rename {name}"), hint: name.clone(), verb: "Rename".to_string(), draft: name.clone(), deed: Named::Rename(name) });
+                    self.naming = Some(Naming {
+                        title: format!("Rename {name}"),
+                        hint: name.clone(),
+                        verb: "Rename".to_string(),
+                        draft: name.clone(),
+                        deed: Named::Rename(name),
+                    });
                     return;
                 }
-                refs_view::Pick::GoTo(oid) => self.remote.as_ref().map(|repo| repo.checkout_commit(oid)),
-                refs_view::Pick::CherryPick(oid) => self.remote.as_ref().map(|repo| repo.cherry_pick(oid)),
+                refs_view::Pick::GoTo(oid) => {
+                    self.remote.as_ref().map(|repo| repo.checkout_commit(oid))
+                }
+                refs_view::Pick::CherryPick(oid) => {
+                    self.remote.as_ref().map(|repo| repo.cherry_pick(oid))
+                }
                 refs_view::Pick::Revert(oid) => self.remote.as_ref().map(|repo| repo.revert(oid)),
-                refs_view::Pick::Copy(text) => { ctx.copy_text(text.clone()); self.said(format!("{text} copied")); return; }
-                refs_view::Pick::FastForward(_) | refs_view::Pick::Isolate(_) | refs_view::Pick::Rewrite(_) | refs_view::Pick::MoveTo(_, _) | refs_view::Pick::Visit(_) | refs_view::Pick::VisitTab(_) | refs_view::Pick::Release(_) | refs_view::Pick::Join { .. } => { self.note_error("that action is not available for a remote checkout".to_string()); return; }
+                refs_view::Pick::Copy(text) => {
+                    ctx.copy_text(text.clone());
+                    self.said(format!("{text} copied"));
+                    return;
+                }
+                refs_view::Pick::FastForward(_)
+                | refs_view::Pick::Isolate(_)
+                | refs_view::Pick::Rewrite(_)
+                | refs_view::Pick::MoveTo(_, _)
+                | refs_view::Pick::Visit(_)
+                | refs_view::Pick::VisitTab(_)
+                | refs_view::Pick::Release(_)
+                | refs_view::Pick::Join { .. } => {
+                    self.note_error(
+                        "that action is not available for a remote checkout".to_string(),
+                    );
+                    return;
+                }
             };
-            match result { Some(Ok(note)) => { self.load(); self.said(note); }, Some(Err(err)) => self.note_error(format!("{err:#}")), None => self.note_error("no remote checkout".to_string()) }
+            match result {
+                Some(Ok(note)) => {
+                    self.load();
+                    self.said(note);
+                }
+                Some(Err(err)) => self.note_error(format!("{err:#}")),
+                None => self.note_error("no remote checkout".to_string()),
+            }
             return;
         }
         match picked {

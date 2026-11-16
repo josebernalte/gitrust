@@ -22,7 +22,11 @@ static LIGHT: AtomicBool = AtomicBool::new(false);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
 fn choose(dark: Color32, light: Color32) -> Color32 {
-    if LIGHT.load(Ordering::Relaxed) { light } else { dark }
+    if LIGHT.load(Ordering::Relaxed) {
+        light
+    } else {
+        dark
+    }
 }
 
 /// Whether the currently installed palette is the light one.
@@ -32,35 +36,87 @@ pub fn is_light() -> bool {
 
 /// Syntax colours stay more vivid than the surrounding chrome in light mode:
 /// code is where the eye needs hue to distinguish meaning quickly.
-pub fn code_keyword() -> Color32 { choose(lane(6), rgb(0xC2, 0x00, 0xC2)) }
-pub fn code_declaration() -> Color32 { choose(lane(5), rgb(0xE5, 0x14, 0x14)) }
-pub fn code_type() -> Color32 { choose(lane(4), rgb(0x7B, 0x3F, 0xF2)) }
-pub fn code_call() -> Color32 { choose(lane(0), rgb(0x7B, 0x3F, 0xF2)) }
-pub fn code_quoted() -> Color32 { choose(lane(7), rgb(0x00, 0x2B, 0x72)) }
-pub fn code_number() -> Color32 { choose(lane(3), rgb(0x00, 0x8A, 0x4A)) }
+pub fn code_keyword() -> Color32 {
+    choose(lane(6), rgb(0xC2, 0x00, 0xC2))
+}
+pub fn code_declaration() -> Color32 {
+    choose(lane(5), rgb(0xE5, 0x14, 0x14))
+}
+pub fn code_type() -> Color32 {
+    choose(lane(4), rgb(0x7B, 0x3F, 0xF2))
+}
+pub fn code_call() -> Color32 {
+    choose(lane(0), rgb(0x7B, 0x3F, 0xF2))
+}
+pub fn code_quoted() -> Color32 {
+    choose(lane(7), rgb(0x00, 0x2B, 0x72))
+}
+pub fn code_number() -> Color32 {
+    choose(lane(3), rgb(0x00, 0x8A, 0x4A))
+}
 
-pub fn canvas() -> Color32 { choose(rgb(0x0F, 0x14, 0x16), rgb(0xFF, 0xFF, 0xFF)) }
+pub fn canvas() -> Color32 {
+    choose(rgb(0x0F, 0x14, 0x16), rgb(0xFF, 0xFF, 0xFF))
+}
 /// File and code surfaces stay white in Sol, separate from the surrounding
 /// tool chrome, just as an editor does.
-pub fn file_surface() -> Color32 { choose(panel(), rgb(0xFF, 0xFF, 0xFF)) }
-pub fn panel() -> Color32 { choose(rgb(0x14, 0x1A, 0x1C), rgb(0xF5, 0xF5, 0xF5)) }
-pub fn raised() -> Color32 { choose(rgb(0x1B, 0x23, 0x26), rgb(0xF5, 0xF5, 0xF5)) }
-pub fn sunken() -> Color32 { choose(rgb(0x0A, 0x0E, 0x10), rgb(0xE7, 0xE8, 0xEC)) }
-pub fn hover() -> Color32 { choose(rgb(0x1A, 0x22, 0x26), rgb(0xC9, 0xDE, 0xF5)) }
-pub fn chosen() -> Color32 { choose(rgb(0x23, 0x2E, 0x33), rgb(0xE7, 0xE8, 0xEC)) }
-pub fn hairline() -> Color32 { choose(rgb(0x22, 0x2C, 0x30), rgb(0xEE, 0xEE, 0xF2)) }
-pub fn edge() -> Color32 { choose(rgb(0x30, 0x3C, 0x41), rgb(0xCC, 0xCE, 0xDB)) }
-pub fn text() -> Color32 { choose(rgb(0xDC, 0xE4, 0xE6), rgb(0x1E, 0x1E, 0x1E)) }
-pub fn muted() -> Color32 { choose(rgb(0x8D, 0x9D, 0xA2), rgb(0x6B, 0x6B, 0x6B)) }
-pub fn faint() -> Color32 { choose(rgb(0x5F, 0x70, 0x76), rgb(0x6F, 0x6F, 0x6F)) }
-pub fn head() -> Color32 { choose(rgb(0xF0, 0xB4, 0x29), rgb(0x9A, 0x61, 0x00)) }
-pub fn added() -> Color32 { choose(rgb(0x72, 0xC9, 0x8A), rgb(0x28, 0x7A, 0x45)) }
-pub fn removed() -> Color32 { choose(rgb(0xE7, 0x67, 0x5E), rgb(0xB5, 0x35, 0x2B)) }
-pub fn changed() -> Color32 { choose(rgb(0xE8, 0xA3, 0x3D), rgb(0xA4, 0x63, 0x00)) }
-pub fn added_bg() -> Color32 { choose(rgb(0x12, 0x24, 0x1A), rgb(0xE7, 0xF5, 0xEB)) }
-pub fn removed_bg() -> Color32 { choose(rgb(0x2A, 0x16, 0x16), rgb(0xFC, 0xE8, 0xE7)) }
-pub fn added_fg() -> Color32 { choose(rgb(0xB6, 0xE2, 0xC2), rgb(0x1E, 0x63, 0x37)) }
-pub fn removed_fg() -> Color32 { choose(rgb(0xF2, 0xB4, 0xAF), rgb(0x9B, 0x2B, 0x23)) }
+pub fn file_surface() -> Color32 {
+    choose(panel(), rgb(0xFF, 0xFF, 0xFF))
+}
+pub fn panel() -> Color32 {
+    choose(rgb(0x14, 0x1A, 0x1C), rgb(0xF5, 0xF5, 0xF5))
+}
+pub fn raised() -> Color32 {
+    choose(rgb(0x1B, 0x23, 0x26), rgb(0xF5, 0xF5, 0xF5))
+}
+pub fn sunken() -> Color32 {
+    choose(rgb(0x0A, 0x0E, 0x10), rgb(0xE7, 0xE8, 0xEC))
+}
+pub fn hover() -> Color32 {
+    choose(rgb(0x1A, 0x22, 0x26), rgb(0xC9, 0xDE, 0xF5))
+}
+pub fn chosen() -> Color32 {
+    choose(rgb(0x23, 0x2E, 0x33), rgb(0xE7, 0xE8, 0xEC))
+}
+pub fn hairline() -> Color32 {
+    choose(rgb(0x22, 0x2C, 0x30), rgb(0xEE, 0xEE, 0xF2))
+}
+pub fn edge() -> Color32 {
+    choose(rgb(0x30, 0x3C, 0x41), rgb(0xCC, 0xCE, 0xDB))
+}
+pub fn text() -> Color32 {
+    choose(rgb(0xDC, 0xE4, 0xE6), rgb(0x1E, 0x1E, 0x1E))
+}
+pub fn muted() -> Color32 {
+    choose(rgb(0x8D, 0x9D, 0xA2), rgb(0x6B, 0x6B, 0x6B))
+}
+pub fn faint() -> Color32 {
+    choose(rgb(0x5F, 0x70, 0x76), rgb(0x6F, 0x6F, 0x6F))
+}
+pub fn head() -> Color32 {
+    choose(rgb(0xF0, 0xB4, 0x29), rgb(0x9A, 0x61, 0x00))
+}
+pub fn added() -> Color32 {
+    choose(rgb(0x72, 0xC9, 0x8A), rgb(0x28, 0x7A, 0x45))
+}
+pub fn removed() -> Color32 {
+    choose(rgb(0xE7, 0x67, 0x5E), rgb(0xB5, 0x35, 0x2B))
+}
+pub fn changed() -> Color32 {
+    choose(rgb(0xE8, 0xA3, 0x3D), rgb(0xA4, 0x63, 0x00))
+}
+pub fn added_bg() -> Color32 {
+    choose(rgb(0x12, 0x24, 0x1A), rgb(0xE7, 0xF5, 0xEB))
+}
+pub fn removed_bg() -> Color32 {
+    choose(rgb(0x2A, 0x16, 0x16), rgb(0xFC, 0xE8, 0xE7))
+}
+pub fn added_fg() -> Color32 {
+    choose(rgb(0xB6, 0xE2, 0xC2), rgb(0x1E, 0x63, 0x37))
+}
+pub fn removed_fg() -> Color32 {
+    choose(rgb(0xF2, 0xB4, 0xAF), rgb(0x9B, 0x2B, 0x23))
+}
 
 // ── Lanes ──────────────────────────────────────────────────────────────────
 // Eight tones of even lightness, so that no lane shouts louder than another,
@@ -207,13 +263,22 @@ fn install_fonts(ctx: &egui::Context) {
         );
     };
 
-    add("fira-book", include_bytes!("../../../assets/fonts/FiraSans-Regular.ttf"));
-    add("fira-medium", include_bytes!("../../../assets/fonts/FiraSans-Medium.ttf"));
+    add(
+        "fira-book",
+        include_bytes!("../../../assets/fonts/FiraSans-Regular.ttf"),
+    );
+    add(
+        "fira-medium",
+        include_bytes!("../../../assets/fonts/FiraSans-Medium.ttf"),
+    );
     add(
         "fira-semibold",
         include_bytes!("../../../assets/fonts/FiraSans-SemiBold.ttf"),
     );
-    add("fira-mono", include_bytes!("../../../assets/fonts/FiraMono-Regular.ttf"));
+    add(
+        "fira-mono",
+        include_bytes!("../../../assets/fonts/FiraMono-Regular.ttf"),
+    );
 
     fonts
         .families
@@ -263,7 +328,11 @@ pub fn sync(ctx: &egui::Context, appearance: Appearance) {
         Appearance::Auto => matches!(ctx.system_theme(), Some(egui::Theme::Light)),
     };
     if LIGHT.swap(light, Ordering::Relaxed) != light || !INSTALLED.swap(true, Ordering::Relaxed) {
-        ctx.set_theme(if light { egui::ThemePreference::Light } else { egui::ThemePreference::Dark });
+        ctx.set_theme(if light {
+            egui::ThemePreference::Light
+        } else {
+            egui::ThemePreference::Dark
+        });
     }
     apply(ctx, light);
 }
@@ -361,6 +430,8 @@ fn apply(ctx: &egui::Context, light: bool) {
 pub enum Glyph {
     /// Branches that are here.
     Folder,
+    /// An Explorer folder whose contents are currently visible.
+    FolderOpen,
     /// Branches that are somewhere else.
     Cloud,
     /// A name pinned to one commit for good.
@@ -403,7 +474,35 @@ pub fn glyph_at(ui: &egui::Ui, which: Glyph, color: Color32, rect: egui::Rect) {
                 [egui::pos2(middle.x, lip), egui::pos2(middle.x - 2.0, top)],
                 thin,
             );
-            painter.line_segment([egui::pos2(middle.x - 2.0, top), egui::pos2(left, top)], thin);
+            painter.line_segment(
+                [egui::pos2(middle.x - 2.0, top), egui::pos2(left, top)],
+                thin,
+            );
+            painter.line_segment([egui::pos2(left, top), egui::pos2(left, lip)], thin);
+        }
+        Glyph::FolderOpen => {
+            // Its front edge drops lower than a closed folder's, making the
+            // change of state readable even beside the disclosure triangle.
+            let lip = top + box_.height() * 0.28;
+            let fold = top + box_.height() * 0.46;
+            painter.line_segment([egui::pos2(left, lip), egui::pos2(left, bottom)], thin);
+            painter.line_segment([egui::pos2(left, bottom), egui::pos2(right, bottom)], thin);
+            painter.line_segment(
+                [egui::pos2(right, bottom), egui::pos2(right - 1.0, fold)],
+                thin,
+            );
+            painter.line_segment(
+                [egui::pos2(right - 1.0, fold), egui::pos2(middle.x, fold)],
+                thin,
+            );
+            painter.line_segment(
+                [egui::pos2(middle.x, fold), egui::pos2(middle.x - 2.0, top)],
+                thin,
+            );
+            painter.line_segment(
+                [egui::pos2(middle.x - 2.0, top), egui::pos2(left, top)],
+                thin,
+            );
             painter.line_segment([egui::pos2(left, top), egui::pos2(left, lip)], thin);
         }
         Glyph::Cloud => {
@@ -423,14 +522,26 @@ pub fn glyph_at(ui: &egui::Ui, which: Glyph, color: Color32, rect: egui::Rect) {
                 0,
                 panel(),
             );
-            painter.line_segment([egui::pos2(left + 0.6, y), egui::pos2(right - 0.6, y)], thin);
+            painter.line_segment(
+                [egui::pos2(left + 0.6, y), egui::pos2(right - 0.6, y)],
+                thin,
+            );
         }
         Glyph::Tag => {
             // A label with the hole the string goes through.
             painter.line_segment([egui::pos2(left, top), egui::pos2(middle.x, top)], thin);
-            painter.line_segment([egui::pos2(middle.x, top), egui::pos2(right, middle.y)], thin);
-            painter.line_segment([egui::pos2(right, middle.y), egui::pos2(middle.x, bottom)], thin);
-            painter.line_segment([egui::pos2(middle.x, bottom), egui::pos2(left, bottom)], thin);
+            painter.line_segment(
+                [egui::pos2(middle.x, top), egui::pos2(right, middle.y)],
+                thin,
+            );
+            painter.line_segment(
+                [egui::pos2(right, middle.y), egui::pos2(middle.x, bottom)],
+                thin,
+            );
+            painter.line_segment(
+                [egui::pos2(middle.x, bottom), egui::pos2(left, bottom)],
+                thin,
+            );
             painter.line_segment([egui::pos2(left, bottom), egui::pos2(left, top)], thin);
             painter.circle_filled(egui::pos2(left + 3.0, middle.y), 1.1, color);
         }
@@ -452,7 +563,10 @@ pub fn glyph_at(ui: &egui::Ui, which: Glyph, color: Color32, rect: egui::Rect) {
             // A line going on, and something leaving it: the whole of what a
             // branch is.
             let x = left + 2.5;
-            painter.line_segment([egui::pos2(x, top + 1.0), egui::pos2(x, bottom - 1.0)], thin);
+            painter.line_segment(
+                [egui::pos2(x, top + 1.0), egui::pos2(x, bottom - 1.0)],
+                thin,
+            );
             painter.circle_filled(egui::pos2(x, top + 1.5), 1.7, color);
             painter.circle_filled(egui::pos2(x, bottom - 1.5), 1.7, color);
             painter.line_segment(
@@ -477,13 +591,24 @@ pub fn group(ui: &mut egui::Ui, name: &str, forced: bool, inside: impl FnOnce(&m
         state.set_open(true);
     }
 
-    state
+    let response = state
         .show_header(ui, |ui| {
-            glyph(ui, Glyph::Group, muted());
-            ui.add_space(2.0);
-            ui.label(egui::RichText::new(name).font(body(12.0)).color(muted()));
+            ui.horizontal(|ui| {
+                glyph(ui, Glyph::Group, muted());
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(name).font(body(12.0)).color(muted()));
+            })
+            .response
         })
         .body(inside);
+    let whole = ui.interact(response.1.inner.rect, id.with("whole"), egui::Sense::click());
+    if whole.clicked() {
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        state.toggle(ui);
+    }
+    if whole.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 }
 
 /// A heading with how many are under it, and what is under it, foldable.
@@ -512,25 +637,29 @@ pub fn section(
     }
 
     rule(ui);
-    state
+    let response = state
         .show_header(ui, |ui| {
-            glyph(ui, mark, muted());
-            ui.add_space(2.0);
-            ui.label(
-                egui::RichText::new(title)
-                    .font(medium(11.5))
-                    .color(muted()),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.horizontal(|ui| {
+                glyph(ui, mark, muted());
                 ui.add_space(2.0);
+                ui.label(egui::RichText::new(title).font(medium(11.5)).color(muted()));
                 ui.label(
                     egui::RichText::new(count.to_string())
                         .font(mono(10.5))
                         .color(faint()),
                 );
-            });
+            })
+            .response
         })
         .body(body);
+    let whole = ui.interact(response.1.inner.rect, id.with("whole"), egui::Sense::click());
+    if whole.clicked() {
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        state.toggle(ui);
+    }
+    if whole.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 
     ui.add_space(8.0);
 }
@@ -589,8 +718,11 @@ pub fn grip(ui: &mut egui::Ui, name: &'static str) -> f32 {
 pub fn vrule(ui: &mut egui::Ui) {
     ui.add_space(6.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 19.0), egui::Sense::hover());
-    ui.painter()
-        .vline(rect.center().x, rect.top()..=rect.bottom(), Stroke::new(1.0, edge()));
+    ui.painter().vline(
+        rect.center().x,
+        rect.top()..=rect.bottom(),
+        Stroke::new(1.0, edge()),
+    );
     ui.add_space(6.0);
 }
 

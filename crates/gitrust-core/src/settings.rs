@@ -57,6 +57,17 @@ pub enum Appearance {
     Light,
 }
 
+/// A saved database endpoint. Authentication secrets are never written here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatabaseConnection {
+    pub name: String,
+    pub kind: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub database: String,
+}
+
 impl Appearance {
     fn parse(value: &str) -> Option<Self> {
         match value.trim() {
@@ -407,6 +418,8 @@ pub struct Settings {
     /// The version somebody said not to mention again, as its tag. The
     /// one after it is mentioned: this is "not this one", not "never".
     pub skipped: String,
+    /// Database endpoints available in the DB sidebar, without passwords.
+    pub databases: Vec<DatabaseConnection>,
 }
 
 impl Default for Settings {
@@ -421,6 +434,7 @@ impl Default for Settings {
             terminal: Panel::default(),
             terminal_height: 280,
             skipped: String::new(),
+            databases: Vec::new(),
         }
     }
 }
@@ -481,6 +495,21 @@ impl Settings {
                     }
                 }
                 Some(("skip-update", value)) => settings.skipped = value.trim().to_string(),
+                Some(("database", value)) => {
+                    let fields: Vec<_> = value.split('\t').collect();
+                    if let [name, kind, host, port, user, database] = fields.as_slice() {
+                        if let Ok(port) = port.parse() {
+                            settings.databases.push(DatabaseConnection {
+                                name: (*name).to_string(),
+                                kind: (*kind).to_string(),
+                                host: (*host).to_string(),
+                                port,
+                                user: (*user).to_string(),
+                                database: (*database).to_string(),
+                            });
+                        }
+                    }
+                }
                 Some((name, value)) => {
                     settings.general.take(name, value);
                 }
@@ -524,6 +553,12 @@ impl Settings {
         if !self.skipped.is_empty() {
             text.push_str(&format!("skip-update {}\n", self.skipped));
         }
+        for database in &self.databases {
+            text.push_str(&format!(
+                "database {}\t{}\t{}\t{}\t{}\t{}\n",
+                database.name, database.kind, database.host, database.port, database.user, database.database
+            ));
+        }
         text
     }
 
@@ -550,6 +585,18 @@ impl Settings {
         let place = remote.place();
         self.remotes.retain(|known| known.place() != place);
         self.remotes.insert(0, remote);
+    }
+
+    /// Replaces an endpoint with the same display name, keeping the tree free
+    /// from duplicate connection roots.
+    pub fn remember_database(&mut self, database: DatabaseConnection) {
+        self.databases.retain(|known| known.name != database.name);
+        self.databases.insert(0, database);
+    }
+
+    /// Forgetting an endpoint never touches the database server itself.
+    pub fn forget_database(&mut self, name: &str) {
+        self.databases.retain(|known| known.name != name);
     }
 
     /// What is in the file, with the defaults for whatever is not.

@@ -93,7 +93,8 @@ pub fn show(
         // the pair, not from the caret: see `anchored`.
         ui.spacing_mut().item_spacing.x = PAIRED;
         let pull = count_button(ui, "↓ Pull", behind, tracking.is_some() && !busy)
-            .on_hover_text(pull_hint(tracking, *mode));
+            .on_hover_text(pull_hint(tracking, *mode))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         if pull.clicked() {
             action = Some(Action::Pull(*mode));
         }
@@ -123,6 +124,7 @@ pub fn show(
 /// changes tab wears: it means the same thing, that something of yours is due.
 fn count_button(ui: &mut egui::Ui, label: &str, count: usize, enabled: bool) -> egui::Response {
     ui.add_enabled(enabled, egui::Button::new(count_label(label, count, enabled)))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn count_label(label: &str, count: usize, enabled: bool) -> LayoutJob {
@@ -228,7 +230,9 @@ fn pull_hint(tracking: Option<&Tracking>, mode: PullMode) -> String {
 /// button repeats the last thing you asked for, which is what one expects of
 /// a control with a memory, and needs explaining nowhere.
 fn pull_menu(ui: &mut egui::Ui, busy: bool, mode: &mut PullMode, main: egui::Rect) -> Option<Action> {
-    let caret = ui.add_enabled(!busy, egui::Button::new("").min_size(egui::vec2(20.0, 0.0)));
+    let caret = ui
+        .add_enabled(!busy, egui::Button::new("").min_size(egui::vec2(20.0, 0.0)))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::caret(ui, &caret);
     let id = ui.make_persistent_id("menu-pull");
     let control = main.union(caret.rect);
@@ -299,7 +303,8 @@ fn push_menu(
     );
     let button = ui
         .add_enabled(!busy, egui::Button::new(label))
-        .on_hover_text(push_hint(tracking));
+        .on_hover_text(push_hint(tracking))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::caret(ui, &button);
     let id = ui.make_persistent_id("menu-push");
 
@@ -313,7 +318,7 @@ fn push_menu(
         ui.set_width(PUSH_MENU);
         let mut action = None;
 
-        if ui.button("Push").clicked() {
+        if ui.button("Push").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             action = Some(Action::Push);
         }
         theme::rule(ui);
@@ -321,6 +326,7 @@ fn push_menu(
         if ui
             .button("Force the push")
             .on_hover_text("refuses if anyone has touched the branch since you fetched")
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
             action = Some(Action::PushForce);
@@ -328,6 +334,7 @@ fn push_menu(
         if ui
             .button("Send the tags")
             .on_hover_text("the ones the remote does not have yet")
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
             action = Some(Action::PushTags);
@@ -347,7 +354,9 @@ fn push_menu(
 /// deserves its own place with its own warning. This touches nothing: the new
 /// branch points at the same commit, so whatever is half-done stays as it is.
 fn branch_menu(ui: &mut egui::Ui, busy: bool, name: &mut String) -> Option<String> {
-    let button = ui.add_enabled(!busy, egui::Button::new(label("Branch")));
+    let button = ui
+        .add_enabled(!busy, egui::Button::new(label("Branch")))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::caret(ui, &button);
     let id = ui.make_persistent_id("menu-branch");
 
@@ -419,7 +428,9 @@ fn stash_menu(
     }
     job.append("     ", 0.0, TextFormat::simple(theme::body(11.0), theme::muted()));
 
-    let button = ui.add_enabled(!busy, egui::Button::new(job));
+    let button = ui
+        .add_enabled(!busy, egui::Button::new(job))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::caret(ui, &button);
     let id = ui.make_persistent_id("menu-stash");
 

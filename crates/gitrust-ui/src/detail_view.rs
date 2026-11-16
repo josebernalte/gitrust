@@ -256,6 +256,7 @@ pub fn show(
             if ui
                 .button(RichText::new("Open it full width").font(theme::body(11.0)))
                 .on_hover_text("the whole file, who wrote each line, and its history")
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
                 picked = Some(Pick::Open(path.to_string()));
@@ -312,7 +313,8 @@ fn tag_menu(ui: &mut egui::Ui, draft: &mut TagDraft) -> Option<Pick> {
         RichText::new("Tag          ")
             .font(theme::body(11.5))
             .color(theme::muted()),
-    ));
+    ))
+    .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::caret(ui, &button);
     let id = ui.make_persistent_id("menu-tag");
 
@@ -391,6 +393,7 @@ fn file_row(ui: &mut egui::Ui, path: &str, kind: ChangeKind, selected: bool) -> 
         if ui
             .selectable_label(selected, theme::path_text(path, 11.5, selected))
             .on_hover_text(path)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
             clicked = true;

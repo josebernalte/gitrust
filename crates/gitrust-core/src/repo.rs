@@ -83,7 +83,12 @@ impl Repo {
     /// The current branch's name, or the short hash if HEAD is detached.
     /// The commit HEAD is on, whether or not that is a branch.
     pub fn head_oid(&self) -> Option<crate::Oid> {
-        self.inner.head().ok()?.peel_to_commit().ok().map(|commit| commit.id())
+        self.inner
+            .head()
+            .ok()?
+            .peel_to_commit()
+            .ok()
+            .map(|commit| commit.id())
     }
 
     pub fn head_name(&self) -> String {
@@ -103,7 +108,12 @@ impl Repo {
 
     /// The commit HEAD points at, if the repository has any.
     pub fn head_id(&self) -> Option<Oid> {
-        self.inner.head().ok()?.peel(ObjectType::Commit).ok().map(|object| object.id())
+        self.inner
+            .head()
+            .ok()?
+            .peel(ObjectType::Commit)
+            .ok()
+            .map(|object| object.id())
     }
 
     // ----------------------------------------------------------------- history
@@ -162,11 +172,20 @@ impl Repo {
             };
 
             let label = if let Some(branch) = name.strip_prefix("refs/heads/") {
-                RefLabel { name: branch.to_string(), kind: RefKind::LocalBranch }
+                RefLabel {
+                    name: branch.to_string(),
+                    kind: RefKind::LocalBranch,
+                }
             } else if let Some(branch) = name.strip_prefix("refs/remotes/") {
-                RefLabel { name: branch.to_string(), kind: RefKind::RemoteBranch }
+                RefLabel {
+                    name: branch.to_string(),
+                    kind: RefKind::RemoteBranch,
+                }
             } else if let Some(tag) = name.strip_prefix("refs/tags/") {
-                RefLabel { name: tag.to_string(), kind: RefKind::Tag }
+                RefLabel {
+                    name: tag.to_string(),
+                    kind: RefKind::Tag,
+                }
             } else {
                 continue;
             };
@@ -182,9 +201,13 @@ impl Repo {
         if let Ok(head) = self.inner.head() {
             if let Ok(object) = head.peel(ObjectType::Commit) {
                 let name = head.shorthand().unwrap_or("HEAD").to_string();
-                map.entry(object.id())
-                    .or_default()
-                    .insert(0, RefLabel { name, kind: RefKind::Head });
+                map.entry(object.id()).or_default().insert(
+                    0,
+                    RefLabel {
+                        name,
+                        kind: RefKind::Head,
+                    },
+                );
             }
         }
 
@@ -318,14 +341,19 @@ impl Repo {
     /// it, the index against the working tree.
     pub fn file_diff(&self, path: &str, staged: bool) -> Result<FileDiff> {
         let mut options = DiffOptions::new();
-        options.pathspec(path).context_lines(3).include_untracked(true).recurse_untracked_dirs(true);
+        options
+            .pathspec(path)
+            .context_lines(3)
+            .include_untracked(true)
+            .recurse_untracked_dirs(true);
 
         let diff = if staged {
             let tree = match self.inner.head() {
                 Ok(head) => Some(head.peel_to_tree()?),
                 Err(_) => None,
             };
-            self.inner.diff_tree_to_index(tree.as_ref(), None, Some(&mut options))?
+            self.inner
+                .diff_tree_to_index(tree.as_ref(), None, Some(&mut options))?
         } else {
             self.inner.diff_index_to_workdir(None, Some(&mut options))?
         };
@@ -353,7 +381,10 @@ impl Repo {
         let mut files: Vec<CommitFile> = diff
             .deltas()
             .filter_map(|delta| {
-                let path = delta.new_file().path().or_else(|| delta.old_file().path())?;
+                let path = delta
+                    .new_file()
+                    .path()
+                    .or_else(|| delta.old_file().path())?;
                 Some(CommitFile {
                     path: path.display().to_string(),
                     kind: delta_kind(delta.status()),
@@ -384,6 +415,24 @@ impl Repo {
 
     /// A file's diff inside a commit, against its first parent.
     pub fn commit_file_diff(&self, oid: Oid, path: &str) -> Result<FileDiff> {
+        self.commit_file_diff_with_context(oid, path, 3)
+    }
+
+    /// The same diff with every unchanged line retained as context.
+    ///
+    /// The Explorer's Timeline uses this to paint one complete file where
+    /// additions and removals are still visible in place, rather than making
+    /// somebody alternate between a snapshot and a short diff.
+    pub fn commit_file_diff_full(&self, oid: Oid, path: &str) -> Result<FileDiff> {
+        self.commit_file_diff_with_context(oid, path, u32::MAX)
+    }
+
+    fn commit_file_diff_with_context(
+        &self,
+        oid: Oid,
+        path: &str,
+        context: u32,
+    ) -> Result<FileDiff> {
         let commit = self.inner.find_commit(oid)?;
         let tree = commit.tree()?;
         let parent_tree = match commit.parent(0) {
@@ -392,13 +441,11 @@ impl Repo {
         };
 
         let mut options = DiffOptions::new();
-        options.pathspec(path).context_lines(3);
+        options.pathspec(path).context_lines(context);
 
-        let diff = self.inner.diff_tree_to_tree(
-            parent_tree.as_ref(),
-            Some(&tree),
-            Some(&mut options),
-        )?;
+        let diff =
+            self.inner
+                .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))?;
         collect_file_diff(&diff, path)
     }
 
@@ -435,7 +482,12 @@ impl Repo {
             };
 
             let is_head = kind == RefKind::LocalBranch && head.as_deref() == Some(short.as_str());
-            out.push(RefEntry { name: short, kind, target: object.id(), is_head });
+            out.push(RefEntry {
+                name: short,
+                kind,
+                target: object.id(),
+                is_head,
+            });
         }
 
         out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -445,7 +497,11 @@ impl Repo {
     /// Adds a file to the index. If it is gone from disk it is marked deleted.
     pub fn stage(&self, path: &str) -> Result<()> {
         let mut index = self.inner.index()?;
-        let exists = self.inner.workdir().map(|dir| dir.join(path).exists()).unwrap_or(false);
+        let exists = self
+            .inner
+            .workdir()
+            .map(|dir| dir.join(path).exists())
+            .unwrap_or(false);
 
         if exists {
             index.add_path(Path::new(path))?;
@@ -509,7 +565,12 @@ impl Repo {
         self.apply_hunk(&diff, hunk.reversed(), ApplyLocation::Index)
     }
 
-    pub(crate) fn apply_hunk(&self, diff: &Diff<'_>, wanted: HunkId, to: ApplyLocation) -> Result<()> {
+    pub(crate) fn apply_hunk(
+        &self,
+        diff: &Diff<'_>,
+        wanted: HunkId,
+        to: ApplyLocation,
+    ) -> Result<()> {
         let mut applied = false;
         {
             let mut options = ApplyOptions::new();
@@ -559,8 +620,7 @@ impl Repo {
         if !self.in_index(path)? {
             let file = self.workdir().join(path);
             if file.exists() {
-                std::fs::remove_file(&file)
-                    .with_context(|| format!("could not delete {path}"))?;
+                std::fs::remove_file(&file).with_context(|| format!("could not delete {path}"))?;
             }
             return Ok(());
         }
@@ -620,9 +680,14 @@ impl Repo {
         };
         let parents: Vec<&git2::Commit> = parent.iter().collect();
 
-        let oid = self
-            .inner
-            .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)?;
+        let oid = self.inner.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            message,
+            &tree,
+            &parents,
+        )?;
         Ok(oid)
     }
 
@@ -683,7 +748,10 @@ impl Repo {
 
 /// Walks a diff already worked out and cuts it into hunks and lines.
 fn collect_file_diff(diff: &Diff<'_>, path: &str) -> Result<FileDiff> {
-    let mut out = FileDiff { path: path.to_string(), ..Default::default() };
+    let mut out = FileDiff {
+        path: path.to_string(),
+        ..Default::default()
+    };
 
     diff.print(DiffFormat::Patch, |_delta, hunk, line| {
         match line.origin() {
@@ -691,9 +759,15 @@ fn collect_file_diff(diff: &Diff<'_>, path: &str) -> Result<FileDiff> {
             'F' => {}
             'B' => out.binary = true,
             'H' => {
-                let header = String::from_utf8_lossy(line.content()).trim_end().to_string();
+                let header = String::from_utf8_lossy(line.content())
+                    .trim_end()
+                    .to_string();
                 let id = hunk.as_ref().map(hunk_id).unwrap_or_default();
-                out.hunks.push(Hunk { header, id, lines: Vec::new() });
+                out.hunks.push(Hunk {
+                    header,
+                    id,
+                    lines: Vec::new(),
+                });
             }
             origin => {
                 // An untracked file brings no hunk header.
@@ -703,7 +777,11 @@ fn collect_file_diff(diff: &Diff<'_>, path: &str) -> Result<FileDiff> {
                         .map(|h| String::from_utf8_lossy(h.header()).trim_end().to_string())
                         .unwrap_or_default();
                     let id = hunk.as_ref().map(hunk_id).unwrap_or_default();
-                    out.hunks.push(Hunk { header, id, lines: Vec::new() });
+                    out.hunks.push(Hunk {
+                        header,
+                        id,
+                        lines: Vec::new(),
+                    });
                 }
                 if let Some(current) = out.hunks.last_mut() {
                     current.lines.push(DiffLine {
